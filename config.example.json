@@ -1,0 +1,7 @@
+{
+  "googleAccount": "",
+  "agentProject": "AI agents",
+  "robotProjectUrl": "",
+  "newModelDays": 14,
+  "keepModels": ["flux_3_1_image", "wan_3_0", "seedance_2_5"]
+}

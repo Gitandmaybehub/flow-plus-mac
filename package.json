@@ -1,0 +1,35 @@
+{
+  "name": "flow-plus",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Google Flow as a Mac app, with the newest outside video, image, voice, and music models inside Flow's own menus, a phone remote view, and MCP tools for AI agents",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "flow-plus-mcp": "src/mcp.mjs"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "app": "bash app/build-app.sh",
+    "start": "node src/bridge.mjs",
+    "mcp": "node src/mcp.mjs",
+    "mcp:config": "node scripts/mcp-config.mjs",
+    "setup:mcp": "bash engine/setup.sh",
+    "robot:login": "bash app/flow-robot-chrome --visible",
+    "keys": "node src/keys.mjs",
+    "config": "node scripts/config.mjs",
+    "service:install": "node scripts/service.mjs install",
+    "service:uninstall": "node scripts/service.mjs uninstall",
+    "service:status": "node scripts/service.mjs status",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "playwright-core": "^1.63.0",
+    "ws": "^8.22.1",
+    "zod": "^4.6.5"
+  }
+}

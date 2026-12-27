@@ -1,0 +1,64 @@
+#!/bin/bash
+# Hidden Google Flow robot browser for AI agents (used by flow-mcp via FLOW_MCP_CHROME).
+# Runs Chrome for Testing headless in its own profile so agent jobs never steal focus or open windows.
+# Run `npm run robot:login` (passes --visible) once to sign in to your Google account in this profile.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DATA="${FLOWPLUS_HOME:-$HOME/.flow-plus}"
+PROFILE="${FLOW_ROBOT_PROFILE:-$HOME/.flow-mcp/robot-profile}"
+CONFIG="$DATA/config.json"
+
+CHROME="$("$HERE/find-chrome.sh" --bin --allow-app 2>/dev/null || true)"
+if [[ -z "$CHROME" ]]; then
+  echo "Chrome for Testing not found. Run: npm run app" >&2
+  exit 1
+fi
+
+# Optional project URL from FLOW_ROBOT_PROJECT or "robotProjectUrl" in ~/.flow-plus/config.json.
+# Defaults to Flow's home page; flow-mcp opens or creates the configured agent project there.
+PROJECT="${FLOW_ROBOT_PROJECT:-$(/usr/bin/plutil -extract robotProjectUrl raw -o - "$CONFIG" 2>/dev/null || true)}"
+if [[ ! "$PROJECT" =~ ^https://flow\.google\.com/ ]]; then
+  PROJECT="https://flow.google.com/"
+fi
+if [[ "$PROJECT" == *"?"* ]]; then
+  URL="$PROJECT&hl=en"
+else
+  URL="$PROJECT?hl=en"
+fi
+
+ACCOUNT="${FLOWPLUS_GOOGLE_ACCOUNT-$(/usr/bin/plutil -extract googleAccount raw -o - "$CONFIG" 2>/dev/null || true)}"
+if [[ "$ACCOUNT" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+  URL="$URL&authuser=${ACCOUNT//@/%40}"
+fi
+
+INFO_PLIST="$(cd "$(dirname "$CHROME")/.." && pwd)/Info.plist"
+VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null | cut -d. -f1 || true)
+UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${VER:-156}.0.0.0 Safari/537.36"
+
+port=9335
+visible=0
+for a in "$@"; do
+  case "$a" in
+    --remote-debugging-port=*) port="${a#*=}" ;;
+    --visible) visible=1 ;;
+  esac
+done
+
+mkdir -p "$PROFILE" && chmod 700 "$PROFILE"
+
+FLAGS=(
+  --user-data-dir="$PROFILE"
+  --remote-debugging-port="$port"
+  --use-mock-keychain
+  --password-store=basic
+  --no-first-run
+  --no-default-browser-check
+  --window-size=1600,1000
+  --user-agent="$UA"
+)
+if [[ "$visible" == "0" ]]; then
+  FLAGS=(--headless=new "${FLAGS[@]}")
+fi
+
+exec "$CHROME" "${FLAGS[@]}" "$URL"

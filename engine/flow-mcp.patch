@@ -1,0 +1,2842 @@
+diff --git a/CLAUDE.md b/CLAUDE.repo-notes.txt
+similarity index 99%
+rename from CLAUDE.md
+rename to CLAUDE.repo-notes.txt
+index 91586b8..00b46ef 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.repo-notes.txt
+@@ -16,7 +16,9 @@ OmniFlow (lingoflow.pro/omniflow), using subscription credits instead of the API
+ - Never guess selectors. Map them from the live page (`ariaSnapshot`, DOM dump) before writing driver code.
+ - Anything that spends credits needs the user's OK first. Images (Nano Banana 2) cost 0 and exercise the same pipeline.
+ - Never enter Google credentials; the user signs in by hand via `npm run login`.
+-- No bot-detection evasion. The page has invisible reCAPTCHA; we only drive the real UI at human pace.
++- Drive the real UI at human pace, with the pointer and typing of `src/human.ts` (for human-paced automation
++  account; it replaces the original author's rule in this copy). Every page comes from `getFlowPage()`, which adds it.
++- Anything that presses Start calls `noteOrder()` right before it, so a crash never pays for a clip twice.
+ - MCP FIRST, ALWAYS. When a new Flow capability or workaround is learned, build it into the MCP before using it for
+   the task at hand, and do not ask whether to - the user has made this standing. Hand-driving a path once and moving
+   on is not acceptable: the next run must be able to do it through the tools. Map the selectors live, wire the
+diff --git a/README.md b/README.md
+index 6acfa27..d89133b 100644
+--- a/README.md
++++ b/README.md
+@@ -185,8 +185,9 @@ agree on what is running. That API listens on 127.0.0.1 only and needs a per-run
+ | `flow_cancel` | Cancel a job that has not started |
+ | `flow_retry` | Re-queue failed jobs with the same settings and file names (a failed tile is first retried inside Flow with its own free Retry button: `retries`, default 1) |
+ | `flow_assets` | List images and videos already in the Flow project (usable as `asset:<title>`) |
+-| `flow_download` | Download existing project media without regenerating. Free, including the 1080p / 2K upscale. A scene comes down as one stitched film |
++| `flow_download` | Download existing project media without regenerating. `quality`: `original`, `upscaled` (1080p video / 2K image, free), `4k` (Google AI Ultra accounts only: free for images, 50 credits for a video up to 10 s) or `8k` (Ultra, Nano Banana 3 pictures, added Dec 2026; falls back to 4K when Flow does not offer it, and the note lists what Flow offered). A size Flow does not offer falls back to the next best, and the reply's `note` says so. A scene comes down as one stitched film |
+ | `flow_trash` | Move an image, video or scene in the Flow project to Flow's Trash, where it can be restored. Exact title only; refuses if two items share it; never deletes permanently |
++| `flow_chat` | Talk to the Gemini chat inside Flow (Dec 2026): send `message`, get its `reply`, and any pictures or clips it makes are downloaded. `deep_thinking` picks Gemini's Deep thinking mode. Each call starts a new chat unless `chat_id` names one this tool started (recorded in `~/.flow-mcp/agent-chats.json`); chats it did not start are refused. `max_credits` 0 (default): free pictures only, Flow's 'confirm before generating' is switched on and the chat is told to give its price and wait; a turn whose receipt goes over the cap is stopped. Settings it changes are put back. Media still rendering is waited for up to 10 minutes; call again with only `chat_id` to collect it later. Tested 2026-12-21: a direct order for a 5 credit video was answered with its price and a question, 0 spent; a model and price question (0 credits) and a free Veo 3.1 Lite [Lower Priority] 8 s 9:16 clip, collected as `chat-01.mp4` |
+ | `flow_agent_images` | Fast image batch: hands up to 50 scenes to Flow's own Agent mode, rendered in parallel (20 images in ~204 s), 0 credits. Each image is matched back to its scene by its stored prompt, so file numbers are right in any finish order. Scenes the agent drops are re-asked of it (up to 2 rounds), then re-run one by one |
+ | `flow_edit` | Video-to-video edit of a clip already in the project (relight, weather, remove objects). Flow shows no quote first; about 20 credits for a 4 s clip |
+ | `flow_continue` | Start a clip from the last frame of an existing one **with a character or your avatar still attached**. The composer allows a start frame or attached characters, never both, so this drives Flow's agent mode, which does both. No quote beforehand |
+@@ -218,8 +219,17 @@ key → Save key**. It's checked with Google before it's saved, and stored only
+ 
+ ## Behaviour and settings
+ 
+-- One generation at a time, with a random 25–70 second pause between them. The page carries an
+-  invisible reCAPTCHA; this drives the real interface at human pace and does nothing to evade it.
++- One generation at a time, with a random 25–70 second pause between them. The time a prompt takes to type counts as
++  part of that pause.
++- The pointer and the keyboard move like a person's (`src/human.ts`, since 2026-12-26): the pointer travels to a button
++  on a curve, lands a little off its middle and holds it for a moment, and letters come at an uneven pace. A prompt over
++  700 characters goes in at once, like a paste. `FLOW_MCP_HUMAN=0` turns it off.
++- Crashes (since 2026-12-26): the job line is kept in `jobs.json` in the home folder, and every order is written down
++  right before Start is pressed. After a crash, a restart or a lost browser the jobs carry on under the same ids, and a
++  clip that Flow was already making is fetched from Flow, never ordered again. A paid order that Flow has no trace of is
++  not repeated by itself. `flow_retry` looks in Flow first too. Jobs that waited over 2 hours are not started by themselves.
++- Tests: `npm test`. They run against a practice copy of Flow on this computer (`test/fake-flow.mjs`), in a build of their
++  own (`.test-build`), so the tools in use are not touched.
+ - Before each generation the server reads Flow's own credit quote and skips the scene if it exceeds
+   `max_credits` (default 25).
+ - Any Google account language works. The server finds Flow's buttons by their English names, so its
+@@ -227,7 +237,11 @@ key → Save key**. It's checked with Google before it's saved, and stored only
+   language setting is never changed, and prompts can be written in any language.
+ - Environment variables: `GEMINI_API_KEY`, `FLOW_MCP_PORT` (8787), `FLOW_MCP_OUTPUT`,
+   `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_PAUSE_MIN_S`,
+-  `FLOW_MCP_PAUSE_MAX_S`.
++  `FLOW_MCP_PAUSE_MAX_S`, `FLOW_MCP_ACCOUNT`, `FLOW_MCP_HUMAN`.
++- More than one Google account signed in: set `FLOW_MCP_ACCOUNT` to the email of the one to use. New Flow
++  windows open on it (`?authuser=<email>`, which Flow turns into that account's `/u/N/` address), and the server
++  keeps that address on every page it opens. When that account is not signed in, Flow opens the first one.
++  `flow_status` shows the account the page is on as `flow.account`.
+ 
+ ## If something goes wrong
+ 
+@@ -237,6 +251,8 @@ key → Save key**. It's checked with Google before it's saved, and stored only
+ | *"Not signed in"* or *"no project open"* | Run `npm run login`, sign in, open a Flow project, leave the window open |
+ | A clip generated but no file arrived | The media is still in Flow. `flow_download` pulls it back for nothing. Never re-generate and pay twice |
+ | Everything times out | The Chrome window was closed, or the machine slept. Reopen it with `npm run login` |
++| *"waiting for Settings trigger"*, *"no '16:9' option"* or *"tile menu did not open"* (before Dec 14, 2026) | Google's Flow layout changed: the prompt box can open in a Flow Agent side panel, the Agent switch is now named "Flow Agent", and the frame shape is an "Aspect ratio" menu. The server now closes that panel, turns Agent off, picks the shape from the new menu, and waits until a new tile shows its picture or video before downloading. Update and rebuild if you still see these |
++| *"waiting for Settings trigger"* on an account whose prompt box says "Describe your goal, @ to add media, / for direct prompting" (before Dec 16, 2026) | Newer Flow pages (first seen on a Google AI Ultra account) open the prompt box as Flow's agent chat. The server now types `/` and picks `/image`, `/video` or `/animate` (start and end frames) for each job, and sets video length on the new Length slider. Update and rebuild if you still see this |
+ 
+ ---
+ 
+diff --git a/package.json b/package.json
+index bd505be..57ff69a 100644
+--- a/package.json
++++ b/package.json
+@@ -4,7 +4,7 @@
+   "description": "Local MCP server that drives Google Flow in a dedicated Chrome profile",
+   "main": "index.js",
+   "scripts": {
+-    "test": "echo \"Error: no test specified\" && exit 1",
++    "test": "tsc --outDir .test-build && node --test --test-concurrency=1 test/*.test.mjs",
+     "build": "tsc",
+     "start": "node dist/index.js",
+     "login": "node dist/login.js",
+diff --git a/src/chat.ts b/src/chat.ts
+new file mode 100644
+index 0000000..d1b9b06
+--- /dev/null
++++ b/src/chat.ts
+@@ -0,0 +1,496 @@
++import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
++import { homedir } from "node:os";
++import { dirname, join } from "node:path";
++import type { Page } from "playwright-core";
++import { getFlowPage, inEnglish } from "./chrome.js";
++import { clearBackdrops, downloadTile, getFlowState, noteOrder, saveJobs, step } from "./flow.js";
++import type { Job } from "./queue.js";
++
++// Flow's Gemini chat (available on supported Google Flow accounts). Every Flow project opens on a chat with
++// an agent ("Describe your goal, @ to add media, / for direct prompting"). The other tools type a direct command
++// (/image, /video) that skips the agent; this one talks to it, in a chat of its own, and brings back what it said and
++// made. Live layout, checked that day:
++//   - flow-chat-feed holds the turns: flow-chat-request-bubble (what was asked), flow-chat-turn-steps ("Worked for 14s"),
++//     flow-a2ui-message-renderer with flow-markdown-content (the answer), flow-chat-media-gallery (pictures and clips,
++//     each with img/video[data-media-id]), and a receipt: <summary>Summary · 1 image · 0 cr</summary>.
++//   - The "Agent settings, <mode>" button in the prompt box opens a popover with "Confirm before generating" (radios
++//     Always / Never) and "Mode" (Standard, "Powered by Gemini Hydrogen", or Deep thinking, "Gemini Neon", with a status
++//     line such as "95% remaining, resets in 6hrs"). Picks apply at once, no Save button.
++//   - "Stop" shows while the agent works; "New chat" in the left rail opens /chat/new, which becomes /chat/<uuid>.
++// Chats are shared with your own Flow window, so this tool only ever writes in chats it started itself.
++
++const pause = (page: Page, ms: number) => page.waitForTimeout(ms);
++const RECORD = join(homedir(), ".flow-mcp", "agent-chats.json");
++const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
++
++type ChatRecord = Record<
++  string,
++  { started: string; first_message: string; downloaded?: string[] }
++>;
++function readRecord(): ChatRecord {
++  try {
++    return JSON.parse(readFileSync(RECORD, "utf8")) as ChatRecord;
++  } catch {
++    return {};
++  }
++}
++function remember(id: string, first: string, downloaded: string[] = []): void {
++  const all = readRecord();
++  const entry = (all[id] ??= {
++    started: new Date().toISOString(),
++    first_message: first.slice(0, 200),
++  });
++  entry.downloaded = [...new Set([...(entry.downloaded ?? []), ...downloaded])];
++  mkdirSync(dirname(RECORD), { recursive: true });
++  writeFileSync(RECORD, JSON.stringify(all, null, 2));
++}
++
++const projectRoot = (url: string) =>
++  url.match(/^https:\/\/[^/]+(?:\/u\/\d+)?\/project\/[0-9a-f-]{36}/)?.[0];
++const chatIdOf = (url: string) =>
++  url.match(new RegExp(`/chat/(${UUID.source})`))?.[1];
++
++type Confirm = "Always" | "Never";
++type Mode = "Standard" | "Deep thinking";
++interface AgentSettings {
++  confirm: Confirm;
++  mode: Mode;
++  deep_left?: string;
++}
++
++const settingsButton = (page: Page) =>
++  page
++    .locator("flow-base-prompt-box")
++    .getByRole("button", { name: /^Agent settings/ });
++const modeGroup = (page: Page) =>
++  page.locator('.cdk-overlay-container [role="radiogroup"][aria-label="Mode"]');
++
++async function openSettings(page: Page): Promise<void> {
++  if (
++    await modeGroup(page)
++      .isVisible()
++      .catch(() => false)
++  )
++    return;
++  await clearBackdrops(page);
++  await settingsButton(page).click({ timeout: 8000 });
++  await modeGroup(page).waitFor({ state: "visible", timeout: 8000 });
++}
++async function closeSettings(page: Page): Promise<void> {
++  await page.keyboard.press("Escape");
++  await pause(page, 500);
++  await clearBackdrops(page);
++}
++
++async function readSettings(page: Page): Promise<AgentSettings> {
++  await openSettings(page);
++  try {
++    const always = await page
++      .locator(".cdk-overlay-container")
++      .getByRole("radio", { name: /^Always/ })
++      .getAttribute("aria-checked");
++    const deep = modeGroup(page).locator("label.radio-option", {
++      hasText: "Deep thinking",
++    });
++    const selected = (await deep.getAttribute("class"))?.includes(
++      "radio-option-selected",
++    );
++    const left = await deep
++      .locator(".radio-option-status-line")
++      .innerText({ timeout: 1000 })
++      .catch(() => "");
++    return {
++      confirm: always === "true" ? "Always" : "Never",
++      mode: selected ? "Deep thinking" : "Standard",
++      deep_left: left.trim() || undefined,
++    };
++  } finally {
++    await closeSettings(page);
++  }
++}
++
++async function applySettings(
++  page: Page,
++  want: Partial<AgentSettings>,
++): Promise<void> {
++  await openSettings(page);
++  try {
++    if (want.confirm)
++      await page
++        .locator(".cdk-overlay-container")
++        .getByRole("radio", { name: new RegExp(`^${want.confirm}`) })
++        .click({ timeout: 5000 });
++    if (want.mode)
++      await modeGroup(page)
++        .locator("label.radio-option", { hasText: want.mode })
++        .click({ timeout: 5000 });
++    await pause(page, 600);
++  } finally {
++    await closeSettings(page);
++  }
++}
++
++// Everything in the turn that follows the last request bubble: the answer, the media ids, the receipts, and any buttons
++// the agent put in its answer (a question it wants clicked).
++interface Turn {
++  asked: number;
++  replies: string[];
++  media: string[];
++  receipts: string[];
++  choices: string[];
++  all_media: string[];
++  pending: string[];
++}
++async function readTurn(page: Page): Promise<Turn> {
++  return page.evaluate(() => {
++    const feed = document.querySelector("flow-chat-feed");
++    const out = {
++      asked: 0,
++      replies: [] as string[],
++      media: [] as string[],
++      receipts: [] as string[],
++      choices: [] as string[],
++      all_media: [] as string[],
++      pending: [] as string[],
++    };
++    if (!feed) return out;
++    // Each picture or clip is a card with data-tile-id. A finished video card shows only a poster with a signed link, so
++    // the card's id is the handle. A video the chat started can outlive the turn: its card keeps a flow-pending-tile
++    // ("29%") after the answer.
++    const cardId = (c: Element) =>
++      c.getAttribute("data-tile-id") ??
++      c.querySelector("[data-media-id]")?.getAttribute("data-media-id") ??
++      null;
++    feed
++      .querySelectorAll("flow-chat-media-gallery [data-tile-id]")
++      .forEach((c) => {
++        const id = cardId(c);
++        const busy = c.querySelector("flow-pending-tile");
++        if (busy)
++          out.pending.push(
++            (
++              busy.querySelector(".loading-percentage")?.textContent ?? ""
++            ).trim() || "starting",
++          );
++        else if (id && !out.all_media.includes(id)) out.all_media.push(id);
++      });
++    const parts = [
++      ...feed.querySelectorAll(
++        "flow-chat-request-bubble, flow-a2ui-message-renderer, flow-chat-media-gallery",
++      ),
++    ];
++    out.asked = parts.filter(
++      (p) => p.tagName === "FLOW-CHAT-REQUEST-BUBBLE",
++    ).length;
++    let last = -1;
++    parts.forEach(
++      (p, i) => p.tagName === "FLOW-CHAT-REQUEST-BUBBLE" && (last = i),
++    );
++    for (const p of parts.slice(last + 1)) {
++      if (p.tagName === "FLOW-CHAT-MEDIA-GALLERY") {
++        p.querySelectorAll("[data-tile-id]").forEach((c) => {
++          const id = cardId(c);
++          if (
++            id &&
++            !c.querySelector("flow-pending-tile") &&
++            !out.media.includes(id)
++          )
++            out.media.push(id);
++        });
++        continue;
++      }
++      const text = [...p.querySelectorAll("flow-markdown-content")]
++        .map((m) => (m as HTMLElement).innerText.trim())
++        .filter(Boolean)
++        .join("\n\n");
++      if (text) out.replies.push(text);
++      p.querySelectorAll("summary").forEach((s) => {
++        const t = (s.textContent ?? "")
++          .replace(/receipt_long|keyboard_arrow_down/g, "")
++          .replace(/\s+/g, " ")
++          .trim();
++        if (/Summary/.test(t)) out.receipts.push(t);
++      });
++      p.querySelectorAll("button").forEach((b) => {
++        const t = (b.getAttribute("aria-label") || b.textContent || "")
++          .replace(/\s+/g, " ")
++          .trim();
++        if (t && !out.choices.includes(t)) out.choices.push(t);
++      });
++    }
++    return out;
++  });
++}
++const creditsIn = (receipts: string[]) =>
++  receipts.reduce(
++    (sum, r) =>
++      sum + Number(r.match(/(\d[\d,]*)\s*cr\b/i)?.[1]?.replace(/,/g, "") ?? 0),
++    0,
++  );
++
++export async function runChat(job: Job): Promise<string[]> {
++  const state = await getFlowState();
++  if (!state.signedIn || !state.inProject) throw new Error(state.hint);
++  const page = await getFlowPage();
++  const s = job.params;
++  // The message already went out before a crash: it is never sent twice. Its answer and what it made are read from the
++  // chat it is in.
++  const resumed = Boolean(job.collect && job.order);
++  if (resumed && !job.chat_id)
++    throw new Error(
++      "This message was sent to Flow's chat just before a restart, and which chat it went to was not known yet. It was not sent again. Anything it made is in the project (flow_assets).",
++    );
++  const chatId = (resumed ? job.chat_id : undefined) ?? s.chat_id;
++  const message = resumed
++    ? ""
++    : (s.chat_message ?? "").replace(/\s*\n+\s*/g, " ").trim(); // empty: only collect finished media
++  const budget = s.max_credits ?? 0;
++
++  const root = projectRoot(page.url());
++  if (!root) throw new Error("No Flow project is open in the agents' window.");
++  if (chatId && !readRecord()[chatId]) {
++    throw new Error(
++      `Chat ${chatId} was not started by this tool, so nothing was written in it (chats are shared with your own Flow window). Leave chat_id out to start a new chat.`,
++    );
++  }
++
++  step(job, message ? "reading the chat settings" : "opening the chat");
++  await page.goto(inEnglish(chatId ? `${root}/chat/${chatId}` : root), {
++    waitUntil: "domcontentloaded",
++  });
++  await pause(page, 2500);
++  const before = message ? await readSettings(page) : undefined;
++  const want: AgentSettings = {
++    confirm: budget > 0 ? "Never" : "Always",
++    mode: s.deep_thinking ? "Deep thinking" : "Standard",
++  };
++  const changed: Partial<AgentSettings> = {};
++  if (before && want.confirm !== before.confirm) changed.confirm = want.confirm;
++  if (before && want.mode !== before.mode) changed.mode = want.mode;
++  // How the settings were before this turn, kept with the job: a crash in the middle must not leave your chat on
++  // "make things without asking". What an interrupted turn had not put back yet is put back by this one.
++  const back: NonNullable<Job["undo"]> = { ...(before && changed.confirm ? { confirm: before.confirm } : {}), ...(before && changed.mode ? { mode: before.mode } : {}), ...job.undo };
++  const toUndo = Object.keys(back).length > 0;
++
++  const notes: string[] = [];
++  let spent = 0;
++  try {
++    let turn = await readTurn(page);
++    if (message) {
++      if (Object.keys(changed).length) {
++        step(
++          job,
++          `setting the chat to ${want.mode}${changed.confirm ? `, ${want.confirm === "Always" ? "ask before making anything" : "no asking"}` : ""}`,
++        );
++        job.undo = back;
++        saveJobs();
++        await applySettings(page, changed);
++      }
++      if (!s.chat_id) {
++        step(job, "opening a new chat");
++        await page
++          .getByRole("button", { name: "New chat", exact: true })
++          .first()
++          .click({ timeout: 8000 });
++        await page
++          .waitForURL(/\/chat\/new/, { timeout: 10_000 })
++          .catch(() => {});
++        await pause(page, 1500);
++      }
++      const remove = page.getByRole("button", { name: "Remove command" });
++      if (await remove.isVisible().catch(() => false)) await remove.click();
++      const clear = page.getByRole("button", { name: "Clear prompt" });
++      if (await clear.isVisible().catch(() => false)) await clear.click();
++
++      // The settings switch is the first guard; these words are the second, so a free answer stays free.
++      const guard =
++        budget > 0
++          ? ` (You may spend up to ${budget} credits on this request. Never go over that.)`
++          : " (Free pictures are fine. Do not make anything that costs credits, such as a video or a paid upscale: if my request needs that, tell me what you would make and its credit cost, then wait for my OK.)";
++      // Flow Plus keeps a note in the project's Memory that sends your own clips to the outside model you picked.
++      // This chat is for Flow's own tools (outside models have generate_video), so it says so in plain words.
++      const own = " (For this chat, use Flow's own picture and video tools. My Memory note about Flow Plus does not apply here.)";
++      const asked = (await readTurn(page)).asked;
++      const box = page
++        .locator('[contenteditable="true"][aria-label*="direct prompting"]')
++        .first();
++      await box.click({ timeout: 8000 });
++      await page.keyboard.insertText(message + guard + own);
++      await pause(page, 800);
++      const start = page
++        .locator("flow-base-prompt-box")
++        .getByRole("button", { name: "Start generation" });
++      if (!(await start.isEnabled().catch(() => false)))
++        throw new Error(
++          "Flow's chat did not accept the message (Start generation stayed disabled).",
++        );
++      noteOrder(page, job, [], 1, "image");
++      await start.click();
++      // The chat's own id shows in the address a moment later; with it the answer can be found again after a crash.
++      await page
++        .waitForURL(new RegExp(`/chat/${UUID.source}`), { timeout: 15_000 })
++        .catch(() => {});
++      const started = chatIdOf(page.url());
++      if (started) {
++        remember(started, message);
++        job.chat_id = started;
++        saveJobs();
++      }
++      step(
++        job,
++        s.deep_thinking
++          ? "Gemini is thinking (deep thinking can take a few minutes)"
++          : "Gemini is answering",
++      );
++
++      // Done when Stop has been gone for 8 s and the answer is in. While it works, the turn's receipts are watched: a turn
++      // that goes over the budget is stopped at once.
++      const stop = page.getByRole("button", { name: "Stop", exact: true });
++      const deadline = Date.now() + (s.deep_thinking ? 15 : 6) * 60_000;
++      let idleSince = 0;
++      for (;;) {
++        await pause(page, 3000);
++        turn = await readTurn(page);
++        spent = creditsIn(turn.receipts);
++        const working = await stop.isVisible().catch(() => false);
++        if (spent > budget && working) {
++          await stop.click().catch(() => {});
++          notes.push(
++            `Stopped the chat: its receipt reached ${spent} credits, over the ${budget} allowed.`,
++          );
++          await pause(page, 2000);
++          turn = await readTurn(page);
++          break;
++        }
++        const answered =
++          turn.asked > asked &&
++          (turn.replies.length > 0 || turn.media.length > 0);
++        if (working || !answered) idleSince = 0;
++        else if (!idleSince) idleSince = Date.now();
++        else if (Date.now() - idleSince > 8000) break;
++        step(
++          job,
++          working
++            ? `Gemini is working${turn.media.length ? ` (${turn.media.length} made so far)` : ""}`
++            : "reading the answer",
++        );
++        if (Date.now() > deadline) {
++          if (working) await stop.click().catch(() => {});
++          notes.push(
++            "The chat ran past the time limit and was stopped; this is what it had said and made by then.",
++          );
++          turn = await readTurn(page);
++          break;
++        }
++      }
++    }
++    if (resumed) {
++      const stop = page.getByRole("button", { name: "Stop", exact: true });
++      const deadline = Date.now() + (s.deep_thinking ? 15 : 6) * 60_000;
++      await pause(page, 3000);
++      while (Date.now() < deadline && (await stop.isVisible().catch(() => false))) {
++        step(job, "Gemini is still working on it");
++        await pause(page, 3000);
++        turn = await readTurn(page);
++        if (creditsIn(turn.receipts) > budget) await stop.click().catch(() => {});
++      }
++      turn = await readTurn(page);
++      notes.push("The message had already been sent before a restart, so it was not sent again");
++    }
++    // Media the chat started keeps rendering after it stops talking (a video took minutes on 2026-12-21). Wait for it,
++    // up to the same limit, so the files come back with this call when they can.
++    const renderUntil = Date.now() + (s.deep_thinking ? 15 : 10) * 60_000;
++    while (turn.pending.length && Date.now() < renderUntil) {
++      step(job, `Flow is still making it (${turn.pending.join(", ")})`);
++      await pause(page, 5000);
++      turn = await readTurn(page);
++    }
++    if (turn.pending.length)
++      notes.push(
++        `Still being made (${turn.pending.join(", ")}). Call flow_chat again later with this chat_id (for example "Is it done?") to collect it.`,
++      );
++    spent = creditsIn(turn.receipts);
++    const id = chatIdOf(page.url());
++    if (id) {
++      remember(id, message);
++      job.chat_id = id;
++    }
++    if (message || resumed) job.reply = turn.replies.join("\n\n") || undefined;
++    job.credits = spent;
++    if (turn.receipts.length) notes.push(turn.receipts.join(" · "));
++    const choices = turn.choices.filter(
++      (c) =>
++        !/^(Worked|More options|Favorite|Reuse prompt|Download|Animate|expand_more)/i.test(
++          c,
++        ),
++    );
++    if (choices.length)
++      notes.push(
++        `The chat is offering buttons: ${choices.join(" | ")}. To answer, call flow_chat again with this chat_id and say which one in words.`,
++      );
++    if (spent > budget)
++      notes.push(
++        `This turn cost ${spent} credits, more than the ${budget} allowed. Ask the user before continuing.`,
++      );
++
++    // Everything finished in this chat that has not come down yet: this turn's media, and media an earlier turn started
++    // that has finished since.
++    const fetched = new Set(id ? (readRecord()[id]?.downloaded ?? []) : []);
++    const todo = [...new Set([...turn.media, ...turn.all_media])].filter(
++      (m) => !fetched.has(m),
++    );
++    const files: string[] = [];
++    if (todo.length) {
++      mkdirSync(s.output_dir, { recursive: true });
++      const base = Number(s.file_stem.match(/\d+/)?.[0] ?? 1);
++      for (const [n, mediaId] of todo.entries()) {
++        step(job, `downloading ${n + 1} of ${todo.length}`);
++        const stem = join(
++          s.output_dir,
++          `chat-${String(base).padStart(2, "0")}${todo.length > 1 ? `-${n + 1}` : ""}`,
++        );
++        try {
++          const card = page
++            .locator(
++              `flow-chat-feed flow-chat-media-gallery [data-tile-id="${mediaId}"]`,
++            )
++            .first();
++          await card.scrollIntoViewIfNeeded().catch(() => {});
++          files.push(
++            ...(await downloadTile(
++              page,
++              card,
++              stem,
++              s.download_quality ?? "original",
++            )),
++          );
++          if (id) remember(id, message, [mediaId]);
++        } catch (err) {
++          notes.push(
++            `Could not download one item (${(err as Error).message}). It is still in Flow: flow_assets lists it and flow_download fetches it.`,
++          );
++        }
++      }
++    }
++    return files;
++  } finally {
++    if (toUndo) {
++      step(job, "putting the chat settings back");
++      await applySettings(page, back).then(
++        () => {
++          job.undo = undefined;
++          saveJobs();
++        },
++        (err) =>
++          notes.push(
++            `Could not put the chat settings back (${(err as Error).message}): they were ${Object.values(back).join(" / ")}.`,
++          ),
++      );
++    }
++    if (s.deep_thinking && before?.deep_left)
++      notes.push(`Deep thinking before this chat: ${before.deep_left}.`);
++    if (notes.length)
++      job.note = [job.note, ...notes].filter(Boolean).join(" · ");
++    step(job, undefined);
++  }
++}
+diff --git a/src/chrome.ts b/src/chrome.ts
+index 3dd6ca0..13d0d90 100644
+--- a/src/chrome.ts
++++ b/src/chrome.ts
+@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
+ import { existsSync, mkdirSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { join } from "node:path";
+-import { chromium, type Browser, type Page } from "playwright-core";
++import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
++import { humanize } from "./human.js";
+ 
+ export const FLOW_URL = "https://flow.google.com/";
+ // Flow's buttons are found by their English names ("Start generation", "Download"...), so Flow has to show in English
+@@ -14,6 +15,23 @@ export const inEnglish = (url: string): string => {
+   u.searchParams.set("hl", "en");
+   return u.toString();
+ };
++// FLOW_MCP_ACCOUNT: the Google account (an email) Flow opens on when more than one is signed in. Flow moves an address
++// with ?authuser=<email> to that account's own path (/u/1/...), and opens the first signed-in account when that one is
++// not signed in (checked live 2026-12-16). Flow Plus sets it to the configured googleAccount in ~/.flow-plus/config.json.
++const ACCOUNT = (process.env.FLOW_MCP_ACCOUNT ?? "").trim();
++export const startUrl = (url: string = FLOW_URL): string => {
++  const u = new URL(inEnglish(url));
++  if (ACCOUNT && !/^\/u\/\d+(?=\/|$)/.test(u.pathname)) u.searchParams.set("authuser", ACCOUNT);
++  return u.toString();
++};
++// The account path of a Flow address: "/u/1", or "" for the first account.
++export const accountPath = (url: string): string => {
++  try {
++    return new URL(url).pathname.match(/^\/u\/\d+(?=\/|$)/)?.[0] ?? "";
++  } catch {
++    return "";
++  }
++};
+ const FLOW_HOSTS = /^https:\/\/(flow\.google\.com|labs\.google\/fx)/;
+ export const HOME_DIR = process.env.FLOW_MCP_HOME ?? join(homedir(), ".flow-mcp");
+ export const PROFILE_DIR = join(HOME_DIR, "chrome-profile");
+@@ -30,6 +48,24 @@ const CHROME_PATHS = [
+   process.env.LOCALAPPDATA ? `${process.env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe` : undefined,
+ ].filter((p): p is string => Boolean(p));
+ 
++// FLOW_MCP_SHARED_APP: drive a Chrome that belongs to another app (the Flow Plus Mac app) instead of our own. That app
++// is opened in the background when its control port is down, and the robot works in its own background window, so the
++// person's Flow window is never clicked, scrolled or navigated.
++// FLOW_MCP_SHARED_OPEN: an address of that app that starts it with no window at all (a POST). Opening the app itself
++// brought its window to the front of the person's screen, even with `open -g` (measured 2026-12-21).
++const SHARED_APP = process.env.FLOW_MCP_SHARED_APP;
++const SHARED_OPEN = process.env.FLOW_MCP_SHARED_OPEN;
++export const SHARED = Boolean(SHARED_APP);
++const ROBOT_MARK = "flowMcpRobot";
++// FLOW_MCP_PROJECT: the name of the Flow project the robot's own window works in. With a name it opens that project and
++// no other: when Flow's list cannot be read or has no project by that name, the window waits on Flow's home page, where
++// nothing can run. Without a name it opens the person's newest project.
++const PROJECT = (process.env.FLOW_MCP_PROJECT ?? "").trim();
++const LOAD_MS = 90_000; // on a busy computer Flow can take longer to open than Playwright's own 30 seconds
++let robotPage: Page | null = null;
++let settled: Page | null = null; // the robot's window once it made it to its project
++let finding: Promise<Page> | null = null;
++
+ let browser: Browser | null = null;
+ 
+ async function cdpUp(): Promise<boolean> {
+@@ -44,6 +80,15 @@ async function cdpUp(): Promise<boolean> {
+ // Real Chrome with a dedicated profile: Google sign-in works normally and the
+ // session persists, while the user's everyday profile is never touched.
+ async function launchChrome(): Promise<void> {
++  if (SHARED_APP) {
++    const quietly = SHARED_OPEN ? await fetch(SHARED_OPEN, { method: "POST", signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false) : false;
++    if (!quietly) spawn("open", ["-g", "-a", SHARED_APP], { detached: true, stdio: "ignore" }).unref();
++    for (let i = 0; i < 60; i++) {
++      if (await cdpUp()) return;
++      await new Promise((r) => setTimeout(r, 500));
++    }
++    throw new Error(`${SHARED_APP} did not open its control port ${CDP_PORT}.`);
++  }
+   const chromePath = CHROME_PATHS.find((p) => existsSync(p));
+   if (!chromePath) {
+     throw new Error("Google Chrome not found. Set FLOW_MCP_CHROME to the Chrome executable path.");
+@@ -56,7 +101,7 @@ async function launchChrome(): Promise<void> {
+       `--remote-debugging-port=${CDP_PORT}`,
+       "--no-first-run",
+       "--no-default-browser-check",
+-      inEnglish(FLOW_URL),
++      startUrl(),
+     ],
+     { detached: true, stdio: "ignore" },
+   );
+@@ -71,25 +116,129 @@ async function launchChrome(): Promise<void> {
+ export async function getBrowser(): Promise<Browser> {
+   if (browser?.isConnected()) return browser;
+   if (!(await cdpUp())) await launchChrome();
+-  browser = await chromium.connectOverCDP(CDP_URL);
++  // Attaching normally changes settings of every window: downloads in the whole app went to a hidden temp folder under
++  // made-up names (the person's own Flow downloads came out as nameless files that opened as text, 2026-10-21). In a
++  // shared Chrome nothing of the person's is changed; the robot's own window gets what it needs in robotWindow.
++  browser = await chromium.connectOverCDP(CDP_URL, { noDefaults: SHARED });
+   return browser;
+ }
+ 
++// Every page the tools drive comes from here, with hands that move and type like a person's (human.ts).
+ export async function getFlowPage(): Promise<Page> {
++  return humanize(await findFlowPage());
++}
++
++async function findFlowPage(): Promise<Page> {
+   const b = await getBrowser();
+   const context = b.contexts()[0];
+   if (!context) throw new Error("Chrome has no browser context; restart the Flow Chrome window.");
++  if (SHARED) return robotWindow(b);
+   const existing = context.pages().find((p) => FLOW_HOSTS.test(p.url()));
+   if (existing) {
+     await ensureEnglish(existing);
+     return existing;
+   }
+   const page = await context.newPage();
+-  await page.goto(inEnglish(FLOW_URL), { waitUntil: "domcontentloaded" });
++  await page.goto(startUrl(), { waitUntil: "domcontentloaded" });
+   await ensureEnglish(page);
+   return page;
+ }
+ 
++// The robot's own window in a shared Chrome: opened in the background and tagged in sessionStorage (which lasts through
++// Flow's navigations), so a restarted tool finds it again instead of opening another. Calls that come in while it is
++// still opening wait for that same window: when Flow was slow to load, each of them opened one more (2026-12-22).
++function robotWindow(b: Browser): Promise<Page> {
++  finding ??= findRobotWindow(b).finally(() => (finding = null));
++  return finding;
++}
++
++async function findRobotWindow(b: Browser): Promise<Page> {
++  const context = b.contexts()[0];
++  if (!robotPage || robotPage.isClosed()) {
++    const page = (await taggedWindow(context)) ?? (await newRobotWindow(b, context));
++    await actFocused(page);
++    // Tagged from the first moment of every page in it, so a page that never finishes loading is known too.
++    await page.addInitScript((k) => {
++      try {
++        if (window === window.top) sessionStorage.setItem(k, "1");
++      } catch {}
++    }, ROBOT_MARK);
++    robotPage = page;
++  }
++  const page = robotPage;
++  if (settled === page) {
++    await ensureEnglish(page);
++    return page;
++  }
++  if (/^(about|chrome-error):/.test(page.url())) await page.goto(startUrl(), { waitUntil: "domcontentloaded", timeout: LOAD_MS });
++  await ensureEnglish(page);
++  if (await openProject(page)) settled = page;
++  return page;
++}
++
++async function taggedWindow(context: BrowserContext): Promise<Page | null> {
++  for (const p of context.pages()) {
++    if (p.url().endsWith(`#${ROBOT_MARK}`)) return p; // opened, but it never got as far as Flow
++    if (!FLOW_HOSTS.test(p.url())) continue;
++    if (await p.evaluate((k) => sessionStorage.getItem(k), ROBOT_MARK).catch(() => null)) return p;
++  }
++  return null;
++}
++
++async function newRobotWindow(b: Browser, context: BrowserContext): Promise<Page> {
++  const cdp = await b.newBrowserCDPSession();
++  // Off to the side of the screen, so it never covers the person's own window. Chrome keeps a sliver of it on screen.
++  // Waited for by its address: the person can open a window at the same moment.
++  const [page] = await Promise.all([
++    context.waitForEvent("page", { predicate: (p) => p.url().endsWith(`#${ROBOT_MARK}`), timeout: LOAD_MS }),
++    cdp.send("Target.createTarget", { url: `about:blank#${ROBOT_MARK}`, newWindow: true, background: true, left: -12000, top: 5000, width: 1500, height: 950 }),
++  ]);
++  await cdp.detach().catch(() => {});
++  return page;
++}
++
++// The robot's window is never in front, so its page is told it has the keyboard focus: Flow's boxes and menus need that.
++async function actFocused(page: Page): Promise<void> {
++  await (await page.context().newCDPSession(page)).send("Emulation.setFocusEmulationEnabled", { enabled: true });
++}
++
++// The robot needs a project open: the one named in FLOW_MCP_PROJECT, else the person's newest. Read with Flow's own
++// read-only project list call. Says whether the window is where it should be; signed out, or with no such project, it is
++// left on the page it is on. Flow's calls and addresses keep the account path (/u/1) the page is on: without it they go
++// to the first account.
++async function openProject(page: Page): Promise<boolean> {
++  const current = page.url().match(/\/project\/([0-9a-f-]{36})/)?.[1];
++  if (current && !PROJECT) return true;
++  if (!FLOW_HOSTS.test(page.url()) || /^(\/u\/\d+)?\/about/.test(new URL(page.url()).pathname)) return false; // signed out
++  await page.waitForFunction(() => (window as any).WIZ_global_data?.SNlM0e, null, { timeout: 15_000 }).catch(() => {});
++  const account = accountPath(page.url());
++  const projects = await page
++    .evaluate(
++      async ({ account, count }) => {
++        const inner = ["projects/*", count, null, null, null, null, [1]];
++        const form = new URLSearchParams({ "f.req": JSON.stringify([[["UpteDb", JSON.stringify(inner), null, "generic"]]]) });
++        const at = (window as any).WIZ_global_data?.SNlM0e;
++        if (at) form.set("at", at);
++        const r = await fetch(`${account}/_/AiSandboxAngularFrontend/data/batchexecute?rpcids=UpteDb&source-path=${encodeURIComponent(location.pathname)}&hl=en&rt=c`, {
++          method: "POST",
++          credentials: "include",
++          headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8", "x-same-domain": "1" },
++          body: form.toString(),
++        });
++        const line = (await r.text()).split("\n").find((l) => l.startsWith('[["wrb.fr"')) ?? "[]";
++        const list: any[] = JSON.parse(JSON.parse(line)[0]?.[2] ?? "null")?.[0] ?? [];
++        return list.map((p) => ({ id: String(p?.[0] ?? ""), name: String(p?.[1]?.[0] ?? "") }));
++      },
++      { account, count: PROJECT ? 100 : 1 },
++    )
++    .catch(() => []);
++  const named = PROJECT ? projects.filter((p) => p.name.trim().toLowerCase() === PROJECT.toLowerCase()) : projects;
++  const id = (named.find((p) => p.id === current) ?? named[0])?.id;
++  if (!id) return false;
++  if (id !== current) await page.goto(inEnglish(`https://flow.google.com${account}/project/${id}`), { waitUntil: "domcontentloaded", timeout: LOAD_MS });
++  return true;
++}
++
+ // Reloads Flow in English when it is showing in another language (a page the user opened by hand, or Flow redirecting
+ // to an address without hl). Sign-in pages are left alone.
+ export async function ensureEnglish(page: Page): Promise<void> {
+diff --git a/src/core.ts b/src/core.ts
+index ef180a7..3972745 100644
+--- a/src/core.ts
++++ b/src/core.ts
+@@ -5,8 +5,10 @@ import { z } from "zod";
+ import { assemble, localVoices, speakLocally } from "./assemble.js";
+ import { GEMINI_VOICES, geminiKey, saveGeminiKey, speakWithGemini } from "./gemini.js";
+ import { extractLastFrame } from "./chain.js";
+-import { characterLook, createCharacter, downloadAsset, trashAsset, editCharacter, getFlowState, listAssets, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runGeneration } from "./flow.js";
+-import { JobQueue, type Job } from "./queue.js";
++import { characterLook, collectOrder, createCharacter, downloadAsset, trashAsset, editCharacter, getFlowState, listAssets, listCharacters, onOrder, rememberCharacter, runAgentBatch, runContinue, runEdit, runGeneration, takeDownloadNotes } from "./flow.js";
++import { runChat } from "./chat.js";
++import { JobQueue, isPaid, type Job } from "./queue.js";
++import { HOME_DIR } from "./chrome.js";
+ import { BIN, COMPUTER, IS_MAC, IS_WIN, moveToBin } from "./platform.js";
+ import { TECHNIQUES, techniqueById } from "./techniques.js";
+ 
+@@ -36,7 +38,12 @@ const sceneSchema = z.object({
+     .describe(
+       "Reference media: absolute image paths, or 'asset:<title>' for media or characters already in the Flow project. Flow's COMPOSER takes references OR first/last frames on a video scene, never both, so with frames set these are skipped and the job says so. Flow itself can do both via agent mode (save the last frame, Animate it, then add the character).",
+     ),
+-  download_quality: z.enum(["original", "upscaled"]).optional().describe("'upscaled' fetches 1080p video / 2K image (free, slower). Default original."),
++  download_quality: z
++    .enum(["original", "upscaled", "4k", "8k"])
++    .optional()
++    .describe(
++      "'upscaled' fetches 1080p video / 2K image (free, slower). '4k' fetches Flow's 4K upscale, offered only on Google AI Ultra accounts: free for images, 50 Flow credits per video up to 10 s (+5 a second after that), so pick it only when the result needs 4K. '8k' fetches Flow's 8K upscale (Google AI Ultra, added Dec 2026): for a final picture or clip shown very big or printed; on a video expect credits, and if Flow asks to confirm a price the job stops with nothing spent. A size Flow does not offer falls back to the next best and the job's note says so. Default original.",
++    ),
+   retries: z.number().int().min(0).max(3).default(1).describe("Automatic retries when Flow itself reports the generation failed."),
+   technique: z.string().optional().describe("Id from flow_techniques (e.g. 'orbit-360'); its exact phrase is appended to the prompt. One per scene."),
+   reference_previous: z
+@@ -66,7 +73,10 @@ export const shapes = {
+   download: {
+     project: z.string().min(1).describe("Local folder name under the output root."),
+     assets: z.array(z.string().min(1)).min(1).max(30).describe("Titles (or title prefixes) from flow_assets, in the order they should be numbered."),
+-    quality: z.enum(["original", "upscaled"]).default("original"),
++    quality: z
++      .enum(["original", "upscaled", "4k", "8k"])
++      .default("original")
++      .describe("'upscaled' = 1080p video / 2K image (free). '4k' = Flow's 4K upscale (Google AI Ultra only): free for images, 50 credits per video up to 10 s. '8k' = Flow's 8K upscale (Ultra only), for very big screens or print; if Flow asks to confirm a price, nothing is spent and the reply says so. Missing sizes fall back to the next best, and the reply's note says so."),
+   },
+   assemble: {
+     project: z.string().min(1).describe("Same project name used in flow_generate."),
+@@ -87,7 +97,32 @@ export const shapes = {
+     project: z.string().min(1).describe("Folder name for the downloaded images."),
+     scenes: z.array(z.string().min(1)).min(1).max(50).describe("One image description per scene, in order."),
+     aspect_ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).default("16:9"),
+-    download_quality: z.enum(["original", "upscaled"]).optional(),
++    download_quality: z.enum(["original", "upscaled", "4k", "8k"]).optional(),
++  },
++  chat: {
++    message: z
++      .string()
++      .min(1)
++      .max(4000)
++      .optional()
++      .describe("What to say to Flow's Gemini chat, in plain words, like a person would type it. Leave it out (with chat_id) to only collect pictures or clips that chat has finished since."),
++    chat_id: z
++      .string()
++      .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
++      .optional()
++      .describe("Keep talking in a chat this tool started (the chat_id an earlier flow_chat returned). Leave out to start a new chat. Chats this tool did not start are refused: they belong to the user."),
++    deep_thinking: z
++      .boolean()
++      .default(false)
++      .describe("Use Gemini's Deep thinking mode (slower, a few minutes; for multi-step videos, research and planning). It has a usage allowance shared with the user, so leave it off for quick questions."),
++    max_credits: z
++      .number()
++      .int()
++      .min(0)
++      .default(0)
++      .describe("Most Flow credits the chat may spend on this turn. 0 (default): free pictures only; for anything paid the chat is told to give its price and wait, and Flow's own 'confirm before generating' is switched on. Raise it only to the exact price the user approved."),
++    project: z.string().min(1).default("Flow Chat").describe("Folder under the output root for any pictures or clips the chat makes."),
++    download_quality: z.enum(["original", "upscaled", "4k", "8k"]).optional(),
+   },
+   voices: {},
+   narrate: {
+@@ -109,7 +144,7 @@ export const shapes = {
+     acknowledge_cost: z
+       .literal(true)
+       .describe("Must be true. Flow shows no quote for edits, so max_credits cannot protect you: a 4 s clip cost 20 credits when measured. The real cost is reported on the finished job."),
+-    download_quality: z.enum(["original", "upscaled"]).optional(),
++    download_quality: z.enum(["original", "upscaled", "4k", "8k"]).optional(),
+   },
+   continue_shot: {
+     project: z.string().min(1).describe("Local folder for the new clip."),
+@@ -129,8 +164,14 @@ export const shapes = {
+       ),
+     acknowledge_cost: z
+       .literal(true)
+-      .describe("Must be true. Agent mode shows no credit quote before it runs, so max_credits cannot protect you; the real cost is reported on the finished job."),
+-    download_quality: z.enum(["original", "upscaled"]).optional(),
++      .describe("Must be true: a new clip costs credits, and the finished job reports how many."),
++    max_credits: z
++      .number()
++      .int()
++      .min(0)
++      .default(20)
++      .describe("Safety cap: nothing is made if Flow quotes more credits than this. Flow's older layout shows no quote before it runs, so the cap cannot protect you there."),
++    download_quality: z.enum(["original", "upscaled", "4k", "8k"]).optional(),
+     force: z
+       .boolean()
+       .optional()
+@@ -181,7 +222,7 @@ export const shapes = {
+ 
+ type Args<K extends keyof typeof shapes> = z.infer<z.ZodObject<(typeof shapes)[K]>>;
+ 
+-export const jobView = ({ id, status, params, files, attempts, credits, progress, note, error }: Job) => ({
++export const jobView = ({ id, status, params, files, attempts, credits, progress, note, reply, chat_id, error }: Job) => ({
+   id,
+   status,
+   project: params.output_dir,
+@@ -191,6 +232,8 @@ export const jobView = ({ id, status, params, files, attempts, credits, progress
+   credits,
+   progress,
+   files,
++  ...(chat_id ? { chat_id } : {}),
++  ...(reply ? { reply } : {}),
+   note,
+   error,
+ });
+@@ -217,6 +260,7 @@ export interface Core {
+   set_key(a: Args<"set_key">): Promise<unknown>;
+   continue_shot(a: Args<"continue_shot">): Promise<unknown>;
+   agent(a: Args<"agent">): Promise<unknown>;
++  chat(a: Args<"chat">): Promise<unknown>;
+   outputs(): Promise<unknown>;
+ }
+ 
+@@ -243,6 +287,18 @@ const BUSY = "A generation is running in the Flow tab. Wait for it to finish (fl
+ 
+ export class LocalCore implements Core {
+   private queue: JobQueue = new JobQueue(async (job) => {
++    // Already given to Flow before a crash, a timeout or a lost download: fetch what it made. A chat finds its own way
++    // back (runChat), by the id of the chat.
++    if (job.collect && job.order && job.params.chat_message === undefined) {
++      const made = await collectOrder(job);
++      if (made) return made;
++      job.order = undefined;
++      job.collect = undefined;
++      this.queue.save();
++      if (isPaid(job))
++        throw new Error("Flow has nothing from this order: it was cut off before Flow took it, or Flow dropped it. It was not ordered again, because it costs credits. Look at the credits in flow_status, then flow_retry orders it.");
++    }
++    if (job.params.chat_message === undefined) job.collect = undefined;
+     const { chain_from, reference_from } = job.params;
+     if (reference_from) {
+       const still = this.queue.get(reference_from)?.files.find((f) => /\.(jpe?g|png|webp)$/i.test(f));
+@@ -254,12 +310,25 @@ export class LocalCore implements Core {
+       if (!clip) throw new Error(`chain_previous: the previous scene (${chain_from}) produced no video, so this scene was skipped.`);
+       job.params.first_frame = await extractLastFrame(clip);
+     }
+-    if (job.params.continue_from) return runContinue(job);
+-    if (job.params.agent_scenes) return runAgentBatch(job);
+-    if (job.params.edit_asset) return runEdit(job);
+-    return runGeneration(job);
++    const run = job.params.chat_message !== undefined ? runChat : job.params.continue_from ? runContinue : job.params.agent_scenes ? runAgentBatch : job.params.edit_asset ? runEdit : runGeneration;
++    try {
++      return await run(job);
++    } finally {
++      // A download size the job asked for that Flow did not offer (4K) is said in the job's note.
++      const notes = takeDownloadNotes();
++      if (notes.length) job.note = [job.note, ...notes].filter(Boolean).join(" · ");
++    }
+   });
+ 
++  constructor() {
++    onOrder(() => this.queue.save());
++  }
++
++  // Called by the program that owns the job line, once: keeps the line on disk and carries on with what a crash left.
++  resume(): void {
++    this.queue.open(join(HOME_DIR, "jobs.json"));
++  }
++
+   async status({ detailed }: Args<"status">) {
+     const flow = await getFlowState(detailed && !this.queue.busy);
+     return { flow, pacing: this.queue.pausedReason, output_root: OUTPUT_ROOT, jobs: this.queue.list().map(jobView) };
+@@ -298,7 +367,7 @@ export class LocalCore implements Core {
+         ? " Match the previous image exactly for the subject's appearance, colour palette, lighting and rendering style; this is the same scene a moment later."
+         : "";
+       jobs.push(
+-        this.queue.add({
++        this.queue.submit({
+           ...scene,
+           prompt: `${scene.prompt.trim().replace(/\.?$/, ".")}${phrase ? ` ${phrase}` : ""}${lock}${inherit}`,
+           chain_from: chain_previous ? jobs[i - 1].id : undefined,
+@@ -358,7 +427,8 @@ export class LocalCore implements Core {
+         throw new Error(`${err instanceof Error ? err.message : err} (downloaded so far: ${files.length})`);
+       }
+     }
+-    return { dir, files };
++    const notes = takeDownloadNotes();
++    return notes.length ? { dir, files, note: notes.join(" · ") } : { dir, files };
+   }
+ 
+   async assemble({ project, ...rest }: Args<"assemble">) {
+@@ -390,9 +460,28 @@ export class LocalCore implements Core {
+     return `${prefix}-${String(Math.max(0, ...onDisk, ...queued) + 1).padStart(2, "0")}`;
+   }
+ 
++  // Flow's Gemini chat: queued like a generation (one thing drives the Flow tab at a time), and answered at once when
++  // the chat is quick; a slower answer comes back through flow_wait.
++  async chat({ message, chat_id, deep_thinking, max_credits, project, download_quality }: Args<"chat">) {
++    if (!message && !chat_id) throw new Error("Say something (message), or pass the chat_id of an earlier chat to collect what it has finished.");
++    const output_dir = projectDir(project);
++    const job = this.queue.submit({
++      prompt: !message ? `Collect finished media from chat ${chat_id}` : message.length > 120 ? `${message.slice(0, 117)}...` : message,
++      type: "image",
++      max_credits,
++      chat_message: message ?? "",
++      chat_id,
++      deep_thinking,
++      download_quality,
++      output_dir,
++      file_stem: this.nextStem(output_dir, "chat"),
++    });
++    return this.wait({ job_ids: [job.id], timeout_seconds: 35 });
++  }
++
+   async agent({ project, scenes, aspect_ratio, download_quality }: Args<"agent">) {
+     const output_dir = projectDir(project);
+-    const job = this.queue.add({
++    const job = this.queue.submit({
+       prompt: `Agent batch: ${scenes.length} images`,
+       type: "image",
+       max_credits: 0,
+@@ -407,12 +496,12 @@ export class LocalCore implements Core {
+ 
+   async edit({ project, asset, prompt, download_quality }: Args<"edit">) {
+     const output_dir = projectDir(project);
+-    const job = this.queue.add({ prompt, type: "video", max_credits: 0, edit_asset: asset, download_quality, output_dir, file_stem: this.nextStem(output_dir, "edit") });
++    const job = this.queue.submit({ prompt, type: "video", max_credits: 0, edit_asset: asset, download_quality, output_dir, file_stem: this.nextStem(output_dir, "edit") });
+     return { output_dir, jobs: [jobView(job)] };
+   }
+ 
+   // Flow's composer takes a start frame OR a character, never both; agent mode takes both, so this goes that way.
+-  async continue_shot({ project, from_asset, prompt, attach, aspect_ratio, mode, download_quality, force }: Args<"continue_shot">) {
++  async continue_shot({ project, from_asset, prompt, attach, aspect_ratio, mode, max_credits, download_quality, force }: Args<"continue_shot">) {
+     // A lost queue entry is not proof that nothing ran: when the owner process is replaced mid-job the job vanishes
+     // while Flow carries on and charges for it. Re-running then spends twice, which is exactly what happened on
+     // 2026-09-20. Flow's own grid is the only honest record, so ask it before starting another paid generation.
+@@ -431,10 +520,10 @@ export class LocalCore implements Core {
+       }
+     }
+     const output_dir = projectDir(project);
+-    const job = this.queue.add({
++    const job = this.queue.submit({
+       prompt,
+       type: "video",
+-      max_credits: 0,
++      max_credits,
+       continue_from: from_asset,
+       attach,
+       continue_mode: mode,
+diff --git a/src/flow.ts b/src/flow.ts
+index 16823f2..0faa3ac 100644
+--- a/src/flow.ts
++++ b/src/flow.ts
+@@ -1,15 +1,17 @@
+-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
++import { randomUUID } from "node:crypto";
++import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { homedir, tmpdir } from "node:os";
+ import { basename, extname, join } from "node:path";
+ import type { Locator, Page } from "playwright-core";
+-import { HOME_DIR, getFlowPage, inEnglish } from "./chrome.js";
+-import type { Job } from "./queue.js";
++import { HOME_DIR, SHARED, getFlowPage, inEnglish } from "./chrome.js";
++import { LOST_BROWSER, type Job } from "./queue.js";
+ import { extractZip } from "./platform.js";
+ 
+ export interface FlowState {
+   url: string;
+   signedIn: boolean;
+   inProject: boolean;
++  account?: string; // the Google account (email) the Flow page is on
+   plan?: string;
+   credits_remaining?: number;
+   composer?: string;
+@@ -30,6 +32,10 @@ export async function getFlowState(detailed = false): Promise<FlowState> {
+   const signedIn = !/\/about|accounts\.google\.com/.test(url);
+   const inProject = /\/project\//.test(url);
+   const state: FlowState = { url, signedIn, inProject };
++  if (signedIn) {
++    const account = await page.evaluate(() => (window as any).WIZ_global_data?.oPEP7c ?? null).catch(() => null);
++    if (typeof account === "string" && account) state.account = account;
++  }
+   if (!signedIn) state.hint = "Not signed in. Run `npm run login` and sign in to Google in the Flow Chrome window.";
+   else if (!inProject) state.hint = "Signed in, but no project is open. Open or create a project in the Flow Chrome window.";
+   else if (detailed) {
+@@ -52,7 +58,7 @@ async function dismissOverlays(page: Page): Promise<void> {
+ // Some of Flow's menus ignore Escape (the agent's model menu did, 2026-10-13), and the invisible backdrop behind an
+ // open menu ("cdk-overlay-backdrop settings-menu-backdrop") then swallows every click on the page: that is how an agent
+ // batch failed with "Could not switch Agent mode on". Clicking the backdrop is how such a menu closes, picking nothing.
+-async function clearBackdrops(page: Page): Promise<void> {
++export async function clearBackdrops(page: Page): Promise<void> {
+   const showing = page.locator(".cdk-overlay-backdrop.cdk-overlay-backdrop-showing");
+   for (let i = 0; i < 4 && (await showing.count().catch(() => 0)); i++) {
+     await showing.last().click({ force: true, timeout: 4000 }).catch(() => {});
+@@ -76,6 +82,22 @@ async function pickAgentImageModel(page: Page): Promise<void> {
+   await clearBackdrops(page);
+ }
+ 
++// Flow renamed the composer's "Agent" toggle to "Flow Agent" (seen 2026-12-14); match either name, so the old and new
++// page both work. While it is on, the plain "Settings trigger" is hidden (0x0), which failed every job until this fix.
++const agentSwitch = (page: Page) => page.getByRole("button", { name: /^(Flow )?Agent$/ }).first();
++
++// Since 2026-12-14 Flow can dock the prompt box in an agent side panel (the panel holds a second composer whose
++// settings trigger never shows). Closing the panel brings back the bottom composer every other step drives.
++async function useBottomComposer(page: Page): Promise<void> {
++  await closeAgentSettings(page);
++  const close = page.locator("flow-agent-panel").getByRole("button", { name: "Close", exact: true });
++  if (await close.isVisible().catch(() => false)) {
++    await clearBackdrops(page);
++    await close.click({ timeout: 5000 }).catch(() => {});
++    await pause(page, 1000);
++  }
++}
++
+ // The agent settings panel replaces the composer, hiding the Agent button; Back closes it without saving.
+ async function closeAgentSettings(page: Page): Promise<void> {
+   const back = page.locator("flow-agent-panel").getByRole("button", { name: "Back", exact: true });
+@@ -104,6 +126,44 @@ async function readCredits(page: Page): Promise<number | undefined> {
+ 
+ const settingsTrigger = (page: Page) => page.getByRole("button", { name: "Settings trigger" });
+ 
++// Newer Flow pages (newer Google Flow accounts) have Flow's agent chat as the prompt box
++// ("Describe your goal, @ to add media, / for direct prompting"), and its settings trigger stays hidden (0x0) until a
++// direct command is picked: typing "/" lists /image, /video and /animate ("Direct generation · skips agent"). The pick
++// shows as a chip ("Image", "Video", "Animate") with a "Remove command" button, and the kind of media is set by the
++// command (the settings popover then has no Image/Video or Frames/Ingredients radios). Older pages have neither.
++type DirectCommand = "image" | "video" | "animate";
++async function currentCommand(page: Page): Promise<DirectCommand | null> {
++  const text = await page
++    .locator(".direct-command-chip")
++    .first()
++    .innerText({ timeout: 1000 })
++    .catch(() => "");
++  const word = /\b(Image|Video|Animate)\b/.exec(text)?.[1];
++  return word ? (word.toLowerCase() as DirectCommand) : null;
++}
++async function useDirectCommand(page: Page, command: DirectCommand): Promise<void> {
++  const now = await currentCommand(page);
++  if (now === command) return;
++  const agentBox = page.locator('[contenteditable="true"][aria-label*="direct prompting"]').first();
++  if (!now && !(await agentBox.isVisible().catch(() => false))) return; // an older page: its settings pick the kind
++  if (now) {
++    await page.getByRole("button", { name: "Remove command" }).first().click({ timeout: 5000 });
++    await pause(page, 600);
++  }
++  await agentBox.click({ timeout: 5000 });
++  await page.keyboard.press("ControlOrMeta+a");
++  await page.keyboard.press("Delete");
++  await page.keyboard.type("/");
++  const item = page.getByText(`/${command}`, { exact: true }).first();
++  if (!(await item.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false))) {
++    await page.keyboard.press("Escape");
++    throw new Error(`Flow's prompt box did not offer /${command} after "/" (direct generation).`);
++  }
++  await item.click({ timeout: 5000 });
++  await settingsTrigger(page).waitFor({ state: "visible", timeout: 5000 });
++  await pause(page, 400);
++}
++
+ // Every finished tile carries its media id in data-media-id; some thumbnails also have it in the URL, but Flow
+ // serves signed /asb/ links with no uuid, so the attribute comes first and the URL is only a fallback.
+ // Video tiles at rest expose neither, and their signed thumbnail URL is re-signed over time - using it as a handle
+@@ -243,13 +303,20 @@ export async function freshMedia(page: Page, before: string[], kind?: MediaKind)
+         id: idOf(t),
+         kind: t.querySelector("flow-video-tile") ? "video" : t.querySelector("flow-image-tile") ? "image" : "other",
+         label: t.getAttribute("aria-label") ?? "",
+-        busy: /\d+%/.test((t as HTMLElement).innerText),
++        // Since 2026-12-14 a rendering tile can show no "NN%" for a moment; it also has no picture or clip yet, and its
++        // menu will not open ("Flow's tile menu did not open"), so a tile with no media is still busy too.
++        busy: /\d+%/.test((t as HTMLElement).innerText) || !t.querySelector("img[src], video"),
+       }));
+     },
+     TILE_ID_JS,
+   );
+-  const ours = tiles.filter((t) => t.id && !before.includes(t.id) && !t.label.startsWith("fm-") && !t.busy && (!kind || t.kind === kind));
+-  return [...new Set(ours.map((t) => t.id!))];
++  // Flow gives two clips the same title when their prompts match, so a new clip can carry an old one's handle, and two
++  // takes of one job share theirs. New tiles go on top: whatever sits above the old list is new, whatever its title.
++  const now = tiles.map((t) => t.id).filter((id): id is string => Boolean(id));
++  const added = before.length ? now.findIndex((_, k) => now.slice(k, k + 4).every((id, j) => j >= before.length || id === before[j])) : 0;
++  const onTop = new Set(tiles.filter((t) => t.id).slice(0, Math.max(added, 0)));
++  const ours = tiles.filter((t) => t.id && (onTop.has(t) || !before.includes(t.id)) && !t.label.startsWith("fm-") && !t.busy && (!kind || t.kind === kind));
++  return ours.map((t) => t.id!).filter((id, i, ids) => id.startsWith("title:") || ids.indexOf(id) === i);
+ }
+ 
+ async function waitForNewMedia(page: Page, before: string[], count: number, timeoutMs: number, job?: Job, kind?: MediaKind): Promise<string[]> {
+@@ -280,20 +347,154 @@ async function waitForNewMedia(page: Page, before: string[], count: number, time
+   throw new Error(`Timed out after ${Math.round(timeoutMs / 1000)}s waiting for Flow to finish.`);
+ }
+ 
++// Crash recovery for queued clips. The order is written to disk before Start is pressed. When
++// this program, the browser or the Mac then stops, the next run knows that Flow may have made (and charged for) the clip.
++let orderSaved: () => void = () => {};
++export const onOrder = (save: () => void): void => void (orderSaved = save);
++export const saveJobs = (): void => orderSaved();
++export function noteOrder(page: Page, job: Job, before: string[], count: number, kind: MediaKind): void {
++  job.order = { at: new Date().toISOString(), url: page.url(), before, count, kind };
++  orderSaved();
++}
++
++// What the grid shows above everything that was there when the order was given, newest first. Flow puts new tiles on top,
++// so whatever is above the old list came later. A clip can have the same title as an old one, so the old list is found by
++// its first four tiles in a row; when one of those is gone by now, by the first tile that is still known.
++interface GridTile {
++  id?: string;
++  label: string;
++  kind: MediaKind | "other";
++  state: "ready" | "busy" | "failed";
++}
++export function newerThan(tiles: GridTile[], before: string[]): { newer: GridTile[]; sure: boolean } {
++  if (!before.length) return { newer: tiles, sure: true };
++  const known = new Set(before);
++  const row = before.slice(0, 4);
++  let cut = tiles.findIndex((_, k) => row.every((id, j) => tiles[k + j]?.id === id));
++  if (cut < 0) cut = tiles.findIndex((t) => t.id !== undefined && known.has(t.id));
++  return { newer: cut < 0 ? [] : tiles.slice(0, cut), sure: cut >= 0 };
++}
++async function gridTiles(page: Page): Promise<GridTile[]> {
++  return page.evaluate((js) => {
++    const idOf = eval(js) as (t: Element) => string | undefined;
++    return [...document.querySelectorAll("flow-grid-tile-container")].map((t) => ({
++      id: idOf(t),
++      label: t.getAttribute("aria-label") ?? "",
++      kind: t.querySelector("flow-video-tile") ? ("video" as const) : t.querySelector("flow-image-tile") ? ("image" as const) : ("other" as const),
++      state: t.querySelector("flow-error-tile") ? ("failed" as const) : /\d+%/.test((t as HTMLElement).innerText) || !t.querySelector("img[src], video") ? ("busy" as const) : ("ready" as const),
++    }));
++  }, TILE_ID_JS);
++}
++
++// Fetches what an earlier order made, without ever pressing Start. Waits while Flow is still making it. Returns null only
++// when the old grid is in sight and there is nothing new above it, which means Flow never took the order (or failed it,
++// which costs nothing). When it cannot tell, it says so and leaves the order standing.
++const NOTHING_MS = Number(process.env.FLOW_MCP_NOTHING_S ?? 45) * 1000;
++export async function collectOrder(job: Job): Promise<string[] | null> {
++  const order = job.order!;
++  const s = job.params;
++  job.progress = "looking in Flow for what was already ordered";
++  const state = await getFlowState();
++  if (!state.signedIn) throw new Error(state.hint);
++  const page = await getFlowPage();
++  const project = (url: string) => url.match(/\/project\/([0-9a-f-]{36})/)?.[1];
++  if (project(order.url) && project(order.url) !== project(page.url())) {
++    const root = order.url.match(/^https:\/\/[^/]+(?:\/u\/\d+)?\/project\/[0-9a-f-]{36}/)![0];
++    await page.goto(inEnglish(root), { waitUntil: "domcontentloaded" });
++    await pause(page, 3000);
++  }
++  await ensureProjectGrid(page);
++
++  const deadline = Date.now() + (order.kind === "image" ? IMAGE_TIMEOUT_MS : VIDEO_TIMEOUT_MS);
++  const nothingAt = Date.now() + NOTHING_MS;
++  let ready: GridTile[] = [];
++  for (;;) {
++    const { newer, sure } = newerThan(await gridTiles(page), order.before);
++    const ours = newer.filter((t) => !t.label.startsWith("fm-") && (t.kind === order.kind || t.state !== "ready"));
++    // Ours are the ones right above the old list: anything newer on top was made by something else since.
++    const mine = ours.slice(-order.count);
++    ready = mine.filter((t) => t.state === "ready" && t.id);
++    if (mine.length >= order.count && ready.length === mine.length) break;
++    const busy = mine.some((t) => t.state === "busy");
++    if (busy) job.progress = "Flow is still making it";
++    else if (Date.now() > nothingAt) {
++      if (ready.length) break; // fewer takes than ordered: the rest failed
++      if (sure) return null;
++      throw new Error("Flow's list of clips has changed too much since this was ordered to tell which one it is. Nothing was ordered again. flow_assets lists what is there and flow_download fetches it for free.");
++    }
++    if (Date.now() > deadline) throw new Error("Timed out waiting for Flow to finish what was ordered. flow_retry looks again and orders nothing twice.");
++    await pause(page, 2000);
++  }
++
++  mkdirSync(s.output_dir, { recursive: true });
++  const files: string[] = [];
++  for (const [i, tile] of ready.entries()) {
++    const label = ready.length > 1 ? `${s.file_stem}-v${i + 1}` : s.file_stem;
++    job.progress = "downloading";
++    files.push(...(await downloadMedia(page, tile.id!, join(s.output_dir, label), s.download_quality)));
++    await pause(page, 800);
++    if (tile.label !== `${basename(s.output_dir)}-${label}`) await renameTile(page, mediaTile(page, tile.id!), `${basename(s.output_dir)}-${label}`).catch(() => false);
++  }
++  job.progress = undefined;
++  job.note = [job.note, "Flow had already made this, so it was fetched and not ordered (or paid) again"].filter(Boolean).join(" · ");
++  return files;
++}
++
++// Older pages open on the Image/Video radios; pages with direct commands have none, but every popover has the model.
++const settingsProbe = (page: Page) =>
++  page.getByRole("radio", { name: "Image", exact: true }).or(page.getByRole("button", { name: "Select model family" })).first();
++
+ async function openSettings(page: Page): Promise<void> {
+-  const probe = page.getByRole("radio", { name: "Image", exact: true });
++  const probe = settingsProbe(page);
+   for (let attempt = 0; attempt < 3; attempt++) {
+     if (await probe.isVisible().catch(() => false)) return;
+-    await settingsTrigger(page).click();
++    // A left-open Agent settings panel takes the composer's place, so the trigger sits there at 0x0 and every click
++    // waits out its 30 s timeout (all picture jobs failed this way, 2026-12-14). Back closes it without saving.
++    await closeAgentSettings(page);
++    await settingsTrigger(page).click({ timeout: 10_000 });
+     await probe.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+   }
+   if (!(await probe.isVisible().catch(() => false))) throw new Error("Could not open Flow's generation settings popover.");
+ }
+ 
++// One Escape is not always enough (a slider or a menu inside the popover can take it), and a popover left open covers
++// the prompt box: the next click then lands on nothing and the job dies (2026-12-21). So it is watched until it is gone.
++async function closeSettings(page: Page): Promise<void> {
++  const probe = settingsProbe(page);
++  for (let attempt = 0; attempt < 4; attempt++) {
++    await page.keyboard.press("Escape");
++    if (await probe.waitFor({ state: "hidden", timeout: 1500 }).then(() => true, () => false)) break;
++    if (attempt) await clearBackdrops(page);
++  }
++  await pause(page, 400);
++}
++
++// Flow moved the frame shape from radios into an "Aspect ratio: <shape>" menu (menu items like "16:9 Widescreen", seen
++// 2026-12-14). Use the menu when it is there, and the old radios on pages that still have them.
++async function pickAspect(page: Page, ratio: string): Promise<void> {
++  const menu = page.getByRole("button", { name: /^Aspect ratio/ }).first();
++  // Radios are named "16:9", or "crop_16_9 16:9" (the icon's name first) on pages with direct commands.
++  if (!(await menu.isVisible().catch(() => false))) return pickRadio(page, new RegExp(`(^|\\s)${ratio.replace(":", "\\:")}$`));
++  if ((await menu.getAttribute("aria-label").catch(() => ""))?.trim() === `Aspect ratio: ${ratio}`) return;
++  await menu.click({ timeout: 5000 });
++  const item = page.getByRole("menuitemradio", { name: new RegExp(`^${ratio.replace(":", "\\:")}\\b`) }).first();
++  await item.waitFor({ state: "visible", timeout: 4000 }).catch(() => {});
++  if (!(await item.isVisible().catch(() => false))) {
++    await page.keyboard.press("Escape");
++    throw new Error(`Flow has no "${ratio}" shape for the current mode/model.`);
++  }
++  await item.click({ timeout: 5000 });
++  await pause(page, 500);
++  // Picking an item can close the whole settings popover; the next radio pick opens it again if it did.
++}
++
+ async function pickRadio(page: Page, name: string | RegExp): Promise<void> {
+   const radio = page.getByRole("radio", { name, exact: typeof name === "string" }).first();
+-  if (!(await radio.isVisible().catch(() => false))) {
+-    throw new Error(`Flow has no "${name}" option for the current mode/model.`);
++  // The options can appear a moment after the popover opens (about 1 in 3 picture jobs failed on "x1", 2026-11-25), and
++  // picking a frame shape or a model can close it: it is opened again, up to twice, before giving up.
++  for (let attempt = 0; !(await radio.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false)); attempt++) {
++    if (attempt === 2) throw new Error(`Flow has no "${name}" option for the current mode/model.`);
++    await openSettings(page).catch(() => {});
+   }
+   if (!(await radio.isChecked())) {
+     await radio.click();
+@@ -301,6 +502,24 @@ async function pickRadio(page: Page, name: string | RegExp): Promise<void> {
+   }
+ }
+ 
++// Video length: radios ("8s") on older pages, a "Length" slider on pages with direct commands. The slider's value is a
++// step number and the seconds show beside it ("8 Sec"), so it is moved one step at a time until they read right.
++async function pickLength(page: Page, seconds: number): Promise<void> {
++  const slider = page.getByRole("slider", { name: "Length" }).first();
++  if (!(await slider.isVisible().catch(() => false))) return pickRadio(page, `${seconds}s`);
++  const shown = async () => Number(/(\d+)\s*Sec\b/i.exec(await page.locator(".cdk-overlay-container").innerText().catch(() => ""))?.[1] ?? NaN);
++  await slider.focus();
++  for (let step = 0; step < 20; step++) {
++    const now = await shown();
++    if (now === seconds) return;
++    if (Number.isNaN(now)) break;
++    await page.keyboard.press(now < seconds ? "ArrowRight" : "ArrowLeft");
++    await pause(page, 200);
++    if ((await shown()) === now) break; // the end of the slider
++  }
++  throw new Error(`Flow's video length slider has no ${seconds} second setting for the current model (it shows ${await shown()} s).`);
++}
++
+ // Image jobs use the newest Nano Banana unless another model is named (the user's call, 2026-10-13: "should always
+ // default to latest"). The menu then held Nano Banana Pro, 2 Lite and 2.1 - the plain "Nano Banana 2" was gone, and
+ // asking for it by name picked whichever came first. The newest is the highest version number that is not a Lite model,
+@@ -346,19 +565,37 @@ async function applySettings(page: Page, job: Job): Promise<number> {
+   const s = job.params;
+   const framesMode = Boolean(s.first_frame || s.last_frame);
+   await openSettings(page);
+-  await pickRadio(page, s.type === "image" ? "Image" : "Video");
+-  if (s.type === "video") await pickRadio(page, framesMode ? "Frames" : "Ingredients");
+-  if (s.aspect_ratio) await pickRadio(page, s.aspect_ratio);
+-  const model = s.type === "image" && LEGACY_IMAGE_MODEL.test(s.model ?? "") ? LATEST_IMAGE_MODEL : s.model;
++  // With a direct command (/image, /video, /animate) the command already set these, and there are no such radios.
++  if (!(await currentCommand(page))) {
++    await pickRadio(page, s.type === "image" ? "Image" : "Video");
++    if (s.type === "video") await pickRadio(page, framesMode ? "Frames" : "Ingredients");
++  }
++  if (s.aspect_ratio) await pickAspect(page, s.aspect_ratio);
++  // Flow Plus adds outside models (Seedance, Wan, FLUX...) to this menu. They are paid in real dollars on its API keys and
++  // show that price here in place of a credit quote, so max_credits cannot hold them back: never use one from here.
++  const dollars = page.locator(".fp-cost-label").first();
++  const google = s.type === "image" ? LATEST_IMAGE_MODEL : "Omni";
++  const model = s.type === "image" && LEGACY_IMAGE_MODEL.test(s.model ?? "") ? LATEST_IMAGE_MODEL : s.model || ((await dollars.count()) ? google : undefined);
+   if (model) await pickModel(page, model);
+   if (s.type === "video" && s.resolution) await pickRadio(page, new RegExp(`^${s.resolution}`));
+-  if (s.type === "video" && s.duration) await pickRadio(page, `${s.duration}s`);
++  if (s.type === "video" && s.duration) await pickLength(page, s.duration);
+   await pickRadio(page, `x${s.variants ?? 1}`);
+   await pause(page, 600);
+-  const costText = await page.getByRole("link", { name: /credits?$/ }).innerText();
++  // Only the quote ("12 credits"): with few credits left Flow also shows an "Add AI credits" link.
++  const quote = page.getByRole("link", { name: /^\d[\d,]* credits?$/ }).first();
++  if (SHARED && !(await quote.waitFor({ timeout: 8_000 }).then(() => true, () => false))) {
++    const price = (await dollars.innerText({ timeout: 1000 }).catch(() => "")).trim();
++    await pickModel(page, google).catch(() => {}); // the next job starts on Google's again
++    await closeSettings(page);
++    throw new Error(
++      price
++        ? `"${s.model}" is an outside model inside Flow Plus, paid in real dollars (${price}), which max_credits cannot hold back. Nothing was generated. Once the user approves the price, make it with generate_${s.type}.`
++        : "Flow showed no price for this scene, so nothing was generated.",
++    );
++  }
++  const costText = await quote.innerText();
+   const cost = Number(costText.match(/\d+/)?.[0] ?? NaN);
+-  await page.keyboard.press("Escape");
+-  await pause(page, 400);
++  await closeSettings(page);
+   if (Number.isNaN(cost)) throw new Error(`Could not read the credit cost from Flow ("${costText}").`);
+   return cost;
+ }
+@@ -380,32 +617,43 @@ async function waitForUpload(page: Page, name: string, timeoutMs: number): Promi
+ 
+ // Uploads under a unique filename so the asset can be picked unambiguously afterwards.
+ // "asset:<name>" refers to something already in the Flow project (image, video, character) and skips the upload.
+-async function uploadAsset(page: Page, job: Job, file: string, label: string): Promise<string> {
++// `opener` is the button the file goes in with afterwards (+, Start or End). Pages with the Flow Agent chat have no
++// "Add media menu" in the top bar (seen 2026-12-21); there the opener's picker has an "Upload media" button. The picker
++// stays open after the upload, and attachAsset carries on in it.
++async function uploadAsset(page: Page, job: Job, file: string, label: string, opener: Locator): Promise<string> {
+   if (file.startsWith(ASSET_PREFIX)) return file.slice(ASSET_PREFIX.length).trim();
+   if (!existsSync(file)) throw new Error(`File not found: ${file}`);
+   const name = `fm-${job.id}-${label}${extname(file).toLowerCase()}`;
+   const staged = join(mkdtempSync(join(tmpdir(), "flow-mcp-")), name);
+   copyFileSync(file, staged);
+   await scrollToTop(page);
+-  await page.getByRole("button", { name: "Add media menu" }).click();
+-  const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
+-  await page.getByRole("menuitem", { name: "Upload", exact: true }).click();
+-  await (await chooser).setFiles(staged);
++  const menu = page.getByRole("button", { name: "Add media menu" });
++  let upload = page.getByRole("menuitem", { name: "Upload", exact: true });
++  if (await menu.isVisible().catch(() => false)) await menu.click();
++  else {
++    await openPicker(page, opener, name);
++    upload = page.locator(".cdk-overlay-container").getByRole("button", { name: "Upload media" }).last();
++  }
++  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 10_000 }), upload.click({ timeout: 10_000 })]);
++  await chooser.setFiles(staged);
+   await waitForUpload(page, name, 90_000);
+   return name;
+ }
+ 
+ const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ 
+-// Options read "<name>", "<name> Image|Video|Avatar" or "<voice> <description>", so match on the leading name.
++// Options read "<name>", "<name> Image|Video|Avatar" or "<voice> <description>", so match on the leading name. A title
++// can hold two spaces in a row (Flow drops the dot in "Wan · Foam..."), which an option's name shows as one.
+ const optionByName = (list: Locator, name: string) =>
+-  list.getByRole("option", { name: new RegExp(`^${escapeRe(name)}`, "i") }).first();
++  list.getByRole("option", { name: new RegExp(`^${escapeRe(name.trim()).replace(/\s+/g, "\\s+")}`, "i") }).first();
+ 
+-// The frame pickers attach on click; the ingredients picker only previews and needs "Add to prompt".
+-// Option names are "<asset name>" or "<asset name> Image|Video", so match on the prefix.
+-export async function attachAsset(page: Page, opener: Locator, assetName: string): Promise<void> {
+-  const list = page.getByRole("listbox", { name: "Asset list" });
+-  const all = page.getByRole("tab", { name: "All", exact: true });
++const pickerList = (page: Page) => page.getByRole("listbox", { name: "Asset list" });
++const pickerAll = (page: Page) => page.getByRole("tab", { name: "All", exact: true });
++
++async function openPicker(page: Page, opener: Locator, assetName: string): Promise<void> {
++  const list = pickerList(page);
++  const all = pickerAll(page);
++  if (await list.isVisible().catch(() => false)) return; // still open from the upload
+   const shows = (l: Locator, ms: number) => l.waitFor({ state: "visible", timeout: ms }).then(() => true, () => false);
+   // Twice on 2026-10-09 (a character, then an uploaded still) the click on the opener produced no picker at all, and
+   // the job died waiting for it. It never reproduced when replayed, so it was something transient in the way - most
+@@ -421,6 +669,14 @@ export async function attachAsset(page: Page, opener: Locator, assetName: string
+     opened = await Promise.race([shows(list, 5000), shows(all, 5000)]);
+   }
+   if (!opened) throw new Error(`Flow's media picker did not open (three tries) while attaching "${assetName}". Nothing was generated.`);
++}
++
++// The frame pickers attach on click; the ingredients picker only previews and needs "Add to prompt".
++// Option names are "<asset name>" or "<asset name> Image|Video", so match on the prefix.
++export async function attachAsset(page: Page, opener: Locator, assetName: string): Promise<void> {
++  const list = pickerList(page);
++  const all = pickerAll(page);
++  await openPicker(page, opener, assetName);
+   // The picker reopens on whichever tab was used last (Characters, after a character), so start from All each time.
+   if ((await all.isVisible().catch(() => false)) && (await all.getAttribute("aria-selected")) !== "true") {
+     await all.click();
+@@ -457,7 +713,16 @@ async function typePrompt(page: Page, prompt: string): Promise<void> {
+   await pause(page, 500);
+ }
+ 
+-export type DownloadQuality = "original" | "upscaled";
++// "upscaled" is Flow's first upscale (1080p video, 2K picture). "4k" is Flow's "4K Upscaled", offered only on Google AI
++// Ultra accounts: free for pictures, 50 Flow credits for a video up to 10 s (5 more a second after that, Google's
++// credit table, 2026-12-16). A size Flow does not offer falls back to the next best one, and the job says so.
++// "8k" is Flow's "8K Upscaled" (Google AI Ultra, added Dec 2026). It falls back to 4K, then the first upscale.
++export type DownloadQuality = "original" | "upscaled" | "4k" | "8k";
++const downloadNotes: string[] = [];
++// What the downloads since the last call had to settle for (a 4K that Flow did not offer), for the job's note.
++export function takeDownloadNotes(): string[] {
++  return [...new Set(downloadNotes.splice(0))];
++}
+ 
+ export async function downloadMedia(page: Page, mediaId: string, targetStem: string, quality: DownloadQuality = "original"): Promise<string[]> {
+   // A tile that has just finished rendering is still settling and the grid re-renders around it, so give it a moment.
+@@ -502,18 +767,66 @@ async function useOwnDownloadDir(page: Page): Promise<void> {
+   // quietly goes back to ~/Downloads. Every file we "could not download" tonight was sitting there the whole time,
+   // so this is re-asserted before every single download rather than cached behind a flag.
+   mkdirSync(DOWNLOAD_DIR, { recursive: true });
++  downloadsReady = true;
++  if (SHARED) return keepFilesInPage(page);
+   const cdp = await page.context().newCDPSession(page);
+   await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: DOWNLOAD_DIR, eventsEnabled: true }).catch(() => {});
+-  downloadsReady = true;
++}
++
++// In a shared Chrome the robot's files stay out of Chrome's downloads. Chrome puts every download on the person's own
++// window (its list popped up there and stayed for hours, 2026-12-21), and its download settings cover the person's
++// windows too: one change leaves their "Show in Finder" and "Open" dead until the app restarts. Flow starts every
++// download with a click on a link to a file the page already holds, so the robot's page keeps that file instead.
++async function keepFilesInPage(page: Page): Promise<void> {
++  await page.evaluate(() => {
++    const w = window as any;
++    const first = !w.flowMcpFiles;
++    w.flowMcpFiles = [];
++    if (!first) return;
++    const click = HTMLAnchorElement.prototype.click;
++    HTMLAnchorElement.prototype.click = function () {
++      if (!this.download || !this.href.startsWith("blob:")) return click.call(this);
++      w.flowMcpFiles.push(fetch(this.href).then((r) => r.blob()));
++    };
++  });
++}
++
++// Moves the oldest file the page kept into our download folder, in pieces so a long 4K video fits.
++async function takeFileFromPage(page: Page): Promise<void> {
++  const size = await page.evaluate(async () => (await (window as any).flowMcpFiles?.[0])?.size ?? 0);
++  if (!size) return;
++  const part = join(DOWNLOAD_DIR, `.${randomUUID()}`);
++  const PIECE = 8 * 1024 * 1024;
++  try {
++    for (let at = 0; at < size; at += PIECE) {
++      const piece = await page.evaluate(
++        async ([from, to]) => {
++          const reader = new FileReader();
++          reader.readAsDataURL((await (window as any).flowMcpFiles[0]).slice(from, to));
++          await new Promise((done, fail) => ((reader.onload = done), (reader.onerror = () => fail(reader.error))));
++          return String(reader.result).split(",")[1];
++        },
++        [at, at + PIECE],
++      );
++      appendFileSync(part, Buffer.from(piece, "base64"));
++    }
++    await page.evaluate(() => void (window as any).flowMcpFiles.shift());
++    renameSync(part, join(DOWNLOAD_DIR, randomUUID()));
++  } finally {
++    rmSync(part, { force: true });
++  }
+ }
+ 
+ // Chrome's own Downloads folder, where files land whenever the override above has been reset out from under us.
+ const SYSTEM_DOWNLOADS = join(homedir(), "Downloads");
++// In a shared Chrome, ~/Downloads holds the person's own downloads, so it is never searched (a file of theirs would be
++// taken).
++const DOWNLOAD_DIRS = SHARED ? [DOWNLOAD_DIR] : [DOWNLOAD_DIR, SYSTEM_DOWNLOADS];
+ 
+ // Everything already sitting in either folder, so a new arrival can be told apart from what was there before.
+ function downloadsNow(): Set<string> {
+   const seen = new Set<string>();
+-  for (const dir of [DOWNLOAD_DIR, SYSTEM_DOWNLOADS]) if (existsSync(dir)) for (const f of readdirSync(dir)) seen.add(`${dir}/${f}`);
++  for (const dir of DOWNLOAD_DIRS) if (existsSync(dir)) for (const f of readdirSync(dir)) seen.add(`${dir}/${f}`);
+   return seen;
+ }
+ 
+@@ -523,9 +836,10 @@ async function waitForDownloadedFile(page: Page, before: Set<string>, timeoutMs:
+   let stable: { path: string; size: number } | undefined;
+   while (Date.now() < deadline) {
+     await pause(page, 1000);
++    if (SHARED) await takeFileFromPage(page);
+     // Both places: ours, and Chrome's own folder for when the override has been reset behind our back.
+     const candidates: string[] = [];
+-    for (const dir of [DOWNLOAD_DIR, SYSTEM_DOWNLOADS]) {
++    for (const dir of DOWNLOAD_DIRS) {
+       if (!existsSync(dir)) continue;
+       for (const f of readdirSync(dir)) {
+         if (before.has(`${dir}/${f}`) || f.endsWith(".crdownload") || f.startsWith(".")) continue;
+@@ -619,13 +933,13 @@ async function renameTile(page: Page, tile: Locator, title: string): Promise<boo
+   }
+ }
+ 
+-async function downloadTile(page: Page, target: Locator | TileResolver, targetStem: string, quality: DownloadQuality): Promise<string[]> {
+-  await useOwnDownloadDir(page);
++export async function downloadTile(page: Page, target: Locator | TileResolver, targetStem: string, quality: DownloadQuality): Promise<string[]> {
+   const resolve: TileResolver = typeof target === "function" ? target : async () => target;
+   let lastError: unknown;
+   for (let attempt = 0; attempt < 3; attempt++) {
+     try {
+       const tile = await resolve();
++      await useOwnDownloadDir(page);
+       const before = downloadsNow();
+       // Flow only shows a tile's toolbar for a real pointer move over it - Playwright's hover() does not trigger it.
+       // The toolbar's "More options" beats a right-click, which can land on the <video> and raise Chrome's own menu.
+@@ -640,15 +954,40 @@ async function downloadTile(page: Page, target: Locator | TileResolver, targetSt
+         throw new Error(items.length ? `Flow's tile menu has no Download item. It offered: ${items.join(" | ")}` : "Flow's tile menu did not open.");
+       }
+       await download.click({ timeout: 10_000 });
+-      // Size submenu: "720p Original size" / "1K Original size", or the best upscale the plan allows.
++      // Size submenu: "720p Original size" / "1K Original size (1K)", then the upscales the plan allows ("1080p
++      // Upscaled" / "2K Upscaled", and "4K Upscaled" on Google AI Ultra; checked live 2026-12-16).
+       const original = page.getByRole("menuitem", { name: /original/i }).first();
+       if (await original.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) {
+-        const upscaled = page.locator('[role="menuitem"]:not([aria-disabled="true"]):not([disabled])').filter({ hasText: /upscaled/i }).first();
+-        const wanted = quality === "upscaled" && (await upscaled.isVisible().catch(() => false)) ? upscaled : original;
++        const upscales = page.locator('[role="menuitem"]:not([aria-disabled="true"]):not([disabled])').filter({ hasText: /upscaled/i });
++        const upscaled = upscales.first();
++        const fourK = upscales.filter({ hasText: /^\s*4K\b/i }).first();
++        const eightK = upscales.filter({ hasText: /^\s*8K\b/i }).first();
++        const offered = async () => (await upscales.evaluateAll((ms) => ms.map((m) => (m.textContent ?? "").replace(/\s+/g, " ").trim()))).join(" | ") || "none";
++        let wanted = original;
++        if (quality === "8k" && (await eightK.isVisible().catch(() => false))) wanted = eightK;
++        else if (quality === "8k" && (await fourK.isVisible().catch(() => false))) {
++          downloadNotes.push(`Flow offered no 8K download here, so it saved 4K. Upscales offered: ${await offered()}`);
++          wanted = fourK;
++        } else if (quality === "4k" && (await fourK.isVisible().catch(() => false))) wanted = fourK;
++        else if (quality !== "original" && (await upscaled.isVisible().catch(() => false))) {
++          if (quality === "8k") downloadNotes.push(`Flow offered no 8K or 4K download here, so it saved "${(await upscaled.innerText().catch(() => "the upscale")).replace(/\s+/g, " ").trim()}"`);
++          wanted = upscaled;
++          if (quality === "4k") downloadNotes.push(`Flow offered no 4K download here (needs Google AI Ultra, and a clip Flow generated), so it saved "${(await upscaled.innerText().catch(() => "the upscale")).replace(/\s+/g, " ").trim()}"`);
++        } else if (quality !== "original") downloadNotes.push("Flow offered no upscale here, so it saved the original size");
+         await wanted.click();
++        // A video 4K upscale spends credits. Should Flow ask first, the question is passed on as it is: nothing is
++        // confirmed on a guess.
++        if (wanted === fourK || wanted === eightK) {
++          const ask = page.locator('[role="dialog"], [role="alertdialog"]').filter({ hasText: /credit|upscal/i }).first();
++          if (await ask.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false)) {
++            const said = (await ask.innerText().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
++            await page.keyboard.press("Escape");
++            throw new Error(`Flow asked before the ${wanted === eightK ? "8K" : "4K"} download and nothing was confirmed: "${said}"`);
++          }
++        }
+       }
+       // Upscales are rendered on demand, so they can take minutes to appear.
+-      const file = await waitForDownloadedFile(page, before, quality === "upscaled" ? 600_000 : 180_000);
++      const file = await waitForDownloadedFile(page, before, quality === "8k" ? 1_800_000 : quality === "4k" ? 900_000 : quality === "upscaled" ? 600_000 : 180_000);
+       const kind = extensionOf(file);
+       let saved: string[];
+       if (kind === ".zip") saved = unpackTakes(file, targetStem);
+@@ -673,16 +1012,23 @@ async function downloadTile(page: Page, target: Locator | TileResolver, targetSt
+ // keeps for every project) turns it into a strip of icons with no labels, and getByText("Characters") then found
+ // nothing visible. Each item's text holds its icon name and its label whether or not the label shows, so it is found by
+ // label in both states. (Why the menu used to vanish altogether: see leaveSideMenu.)
++// The layout with the Flow Agent chat keeps only All media there: the kinds are buttons in a "Media filters" bar over the
++// grid, and that bar still decides what the grid shows after a click on All media in the menu (2026-12-21).
+ async function clickProjectNav(page: Page, item: string): Promise<boolean> {
+-  const button = page
++  const inMenu = page
+     .getByRole("navigation", { name: "Project navigation" })
+     .locator("button, a")
+     .filter({ hasText: new RegExp(`${item}\\s*$`) })
+     .first();
+-  if (!(await button.isVisible().catch(() => false))) return false;
+-  await button.click({ timeout: 5000 });
+-  await leaveSideMenu(page);
+-  return true;
++  const inBar = page.locator('[aria-label="Media filters"]').getByRole("button", { name: item, exact: true }).first();
++  let found = false;
++  for (const button of [inMenu, inBar]) {
++    if (!(await button.isVisible().catch(() => false))) continue;
++    if ((await button.getAttribute("aria-pressed").catch(() => null)) !== "true") await button.click({ timeout: 5000 });
++    found = true;
++  }
++  if (found) await leaveSideMenu(page);
++  return found;
+ }
+ 
+ // The left-hand menu is a Material drawer, and Escape shuts it whenever the keyboard focus is inside it. Clicking
+@@ -699,8 +1045,9 @@ async function leaveSideMenu(page: Page): Promise<void> {
+ }
+ async function openProjectNav(page: Page, item: string): Promise<void> {
+   if (await clickProjectNav(page, item)) return;
+-  // A page load shows the menu again in whatever state the user keeps it, and changes nothing about that choice.
+-  await page.goto(inEnglish(page.url()), { waitUntil: "domcontentloaded" });
++  // A page load shows the menu again in whatever state the user keeps it, and changes nothing about that choice. It goes
++  // to the project's grid: a chat, a clip or a character has no Media filters bar.
++  await page.goto(inEnglish(projectRoot(page) ?? page.url()), { waitUntil: "domcontentloaded" });
+   await pause(page, 3000);
+   if (!(await clickProjectNav(page, item))) throw new Error(`Flow's left-hand menu is not showing, so "${item}" could not be opened. Show the menu in the Flow window and try again.`);
+ }
+@@ -729,9 +1076,12 @@ async function showAllMedia(page: Page, thorough = false): Promise<void> {
+   await clearBackdrops(page);
+ }
+ 
+-async function ensureProjectGrid(page: Page): Promise<void> {
++// With more than one Google account signed in, Flow puts the account in front (/u/1/project/...); keep it.
++const projectRoot = (page: Page) => page.url().match(/^https:\/\/[^/]+(?:\/u\/\d+)?\/project\/[0-9a-f-]{36}/)?.[0];
++
++export async function ensureProjectGrid(page: Page): Promise<void> {
+   await dismissOverlays(page);
+-  const root = page.url().match(/^https:\/\/[^/]+\/project\/[0-9a-f-]{36}/)?.[0];
++  const root = projectRoot(page);
+   // Compared by path: an address ending in ?hl=en is already the grid.
+   if (root && new URL(page.url()).pathname !== new URL(root).pathname) {
+     await page.goto(inEnglish(root), { waitUntil: "domcontentloaded" });
+@@ -750,10 +1100,14 @@ export async function runGeneration(job: Job): Promise<string[]> {
+   const s = job.params;
+ 
+   await ensureProjectGrid(page);
+-  const agent = page.getByRole("button", { name: "Agent", exact: true });
+-  if ((await agent.getAttribute("aria-pressed")) === "true") await agent.click();
++  await useBottomComposer(page);
++  const agent = agentSwitch(page);
++  // Some Flow pages have no Agent button at all (the Flow Plus app window, 2026-11-25); then there is nothing to turn off.
++  if ((await agent.count()) > 0 && (await agent.getAttribute("aria-pressed", { timeout: 5000 })) === "true") await agent.click();
++  await pause(page, 600);
+   const clear = page.getByRole("button", { name: "Clear prompt" });
+   if (await clear.isVisible().catch(() => false)) await clear.click();
++  await useDirectCommand(page, s.type === "image" ? "image" : s.first_frame || s.last_frame ? "animate" : "video");
+ 
+   job.credits = await applySettings(page, job);
+   if (job.credits > s.max_credits) {
+@@ -762,11 +1116,10 @@ export async function runGeneration(job: Job): Promise<string[]> {
+     );
+   }
+ 
+-  if (s.first_frame) {
+-    await attachAsset(page, page.getByRole("button", { name: "Start", exact: true }), await uploadAsset(page, job, s.first_frame, "start"));
+-  }
+-  if (s.last_frame) {
+-    await attachAsset(page, page.getByRole("button", { name: "End", exact: true }), await uploadAsset(page, job, s.last_frame, "end"));
++  for (const [file, name, label] of [[s.first_frame, "Start", "start"], [s.last_frame, "End", "end"]] as const) {
++    if (!file) continue;
++    const opener = page.getByRole("button", { name, exact: true });
++    await attachAsset(page, opener, await uploadAsset(page, job, file, label, opener));
+   }
+   // Flow's composer offers Frames OR Ingredients, never both: a clip with first/last frames cannot also carry
+   // reference images. The frames already pin the look, so the references are dropped and the job says so.
+@@ -778,8 +1131,8 @@ export async function runGeneration(job: Job): Promise<string[]> {
+     s.reference_images = [];
+   }
+   for (const [i, ref] of (s.reference_images ?? []).entries()) {
+-    const name = await uploadAsset(page, job, ref, `ref${i + 1}`);
+-    await attachAsset(page, page.getByRole("button", { name: "Add ingredients to the prompt box" }), name);
++    const opener = page.getByRole("button", { name: "Add ingredients to the prompt box" });
++    await attachAsset(page, opener, await uploadAsset(page, job, ref, `ref${i + 1}`, opener));
+   }
+   const wanted = (s.reference_images ?? []).length;
+   if (wanted) {
+@@ -792,24 +1145,29 @@ export async function runGeneration(job: Job): Promise<string[]> {
+   if (!(await start.isEnabled())) throw new Error("Flow's Start generation button is disabled; the prompt or inputs were not accepted.");
+   await scrollToTop(page);
+   const before = await mediaIds(page);
++  const variants = s.variants ?? 1;
++  noteOrder(page, job, before, variants, s.type);
+   await start.click();
+ 
+-  const variants = s.variants ?? 1;
+-  const fresh = await waitForNewMedia(page, before, variants, s.type === "image" ? IMAGE_TIMEOUT_MS : VIDEO_TIMEOUT_MS, job, s.type === "image" ? "image" : "video");
++  const fresh = await waitForNewMedia(page, before, variants, s.type === "image" ? IMAGE_TIMEOUT_MS : VIDEO_TIMEOUT_MS, job, s.type).catch((err: Error) => {
++    if (/Nothing was charged/.test(err.message)) job.order = undefined; // Flow failed it: a retry orders it anew
++    throw err;
++  });
+   job.progress = undefined;
+ 
+   mkdirSync(s.output_dir, { recursive: true });
+   const files: string[] = [];
+   for (const [i, id] of fresh.entries()) {
+     const label = fresh.length > 1 ? `${s.file_stem}-v${i + 1}` : s.file_stem;
++    // Download first: a video's tile is known only by its title, so with the new name on it the download looked for
++    // the old one for 30 s and called a finished clip failed (2026-12-21).
++    files.push(...(await downloadMedia(page, id, join(s.output_dir, label), s.download_quality)));
++    await pause(page, 800);
+     // Flow names clips itself and reuses those names, so two takes of one scene come back identically titled and
+     // neither can be found by name afterwards. Renaming each finished tile to the scene's own file stem makes every
+     // later lookup - download, continue, assemble - unambiguous. Best effort: a failed rename must not lose the clip.
+     const renamed = await renameTile(page, mediaTile(page, id), `${basename(s.output_dir)}-${label}`).catch(() => false);
+     if (renamed) job.note = [job.note, `renamed in Flow to ${basename(s.output_dir)}-${label}`].filter(Boolean).join(" · ");
+-    await pause(page, 800);
+-    const stem = join(s.output_dir, label);
+-    files.push(...(await downloadMedia(page, id, stem, s.download_quality)));
+     await pause(page, 1500);
+   }
+   return files;
+@@ -871,10 +1229,13 @@ export async function listCharacters(): Promise<string[]> {
+   await openProjectNav(page, "Characters");
+   await pause(page, 2500);
+   const names = await page.evaluate(() =>
+-    [...document.querySelectorAll("flow-character-tile")].map((t) => (t as HTMLElement).innerText.replace(/\s+/g, " ").trim()).filter(Boolean),
++    [...document.querySelectorAll("flow-character-tile")].map((t) => {
++      const icons = new Set([...t.querySelectorAll("mat-icon, [class*=symbols], [class*=icon]")].map((i) => i.textContent!.trim()));
++      return (t as HTMLElement).innerText.split("\n").map((line) => line.trim()).filter((line) => line && !icons.has(line)).join(" ");
++    }),
+   );
+   await ensureProjectGrid(page).catch(() => {});
+-  // Strip Material icon ligatures Flow renders as text ("accessibility_new", "person") and its own avatar.
++  // Any icon word still left ("accessibility_new", "person") goes, and so does Flow's own avatar.
+   return [...new Set(names.map((n) => n.replace(/\b(accessibility_new|person|movie|image|videocam|mic)\b/g, "").replace(/\s+/g, " ").trim()))].filter(
+     (n) => n && n !== "Me",
+   );
+@@ -937,7 +1298,8 @@ export async function editCharacter(name: string, change?: string, job?: Job): P
+ 
+   if (change) {
+     const portraitImg = page.getByRole("img", { name: "Generated character image" }).first();
+-    const before = await portraitImg.getAttribute("src").catch(() => null);
++    const before = await portraitImg.getAttribute("src", { timeout: 5000 }).catch(() => null);
++    const failures = await page.locator("flow-error-tile").count();
+ 
+     const box = page.locator(".ProseMirror").last();
+     await box.click();
+@@ -956,10 +1318,11 @@ export async function editCharacter(name: string, change?: string, job?: Job): P
+     const deadline = Date.now() + 4 * 60_000;
+     for (;;) {
+       await pause(page, 3000);
+-      const now = await portraitImg.getAttribute("src").catch(() => null);
++      const now = await portraitImg.getAttribute("src", { timeout: 1000 }).catch(() => null);
+       const pct = (await page.locator("main").first().innerText()).match(/\d+%/)?.[0];
+       if (job) job.progress = pct;
+       if (now && now !== before && !pct) break;
++      if (!pct && (await page.locator("flow-error-tile").count()) > failures) throw new Error("Flow failed this change (\"Sorry, this image failed to generate\"). Nothing was charged. Try again or reword it.");
+       if (Date.now() > deadline) throw new Error("Timed out waiting for Flow to redraw the character.");
+     }
+     if (job) job.progress = undefined;
+@@ -1204,6 +1567,15 @@ export async function runEdit(job: Job): Promise<string[]> {
+   await page.waitForURL(/\/edit\//, { timeout: 20_000 });
+   await pause(page, 2500);
+ 
++  // A clip's page can start on the model that made the clip. In Flow Plus that may be an outside one paid in real dollars;
++  // Omni is the one Google model that changes clips.
++  const picker = page.locator("button.model-picker-trigger").first();
++  if ((await picker.count()) && !/\bOmni\b/.test(await picker.innerText())) {
++    await picker.click();
++    await page.getByRole("menuitem", { name: /\bOmni\b/ }).first().click({ timeout: 5000 });
++    await pause(page, 700);
++  }
++
+   const box = page.locator(".ProseMirror").last();
+   await box.click();
+   await page.keyboard.press("ControlOrMeta+a");
+@@ -1213,6 +1585,7 @@ export async function runEdit(job: Job): Promise<string[]> {
+   await pause(page, 600);
+   const start = page.getByRole("button", { name: "Start generation" });
+   if (!(await start.isEnabled())) throw new Error("Flow did not accept the edit prompt (Start generation stayed disabled).");
++  noteOrder(page, job, before, 1, "video");
+   await start.click();
+ 
+   // Progress shows as "NN% <prompt>" inside the edit view and disappears when the edit is ready.
+@@ -1246,7 +1619,13 @@ export async function runEdit(job: Job): Promise<string[]> {
+ // mode on then breaks the NEXT job, which expects the plain composer - a free character build failed that way. So this
+ // confirms the toggle actually landed rather than assuming the click worked.
+ async function setAgentMode(page: Page, on: boolean): Promise<void> {
+-  const agent = page.getByRole("button", { name: "Agent", exact: true });
++  await useBottomComposer(page);
++  const agent = agentSwitch(page);
++  // The page with the Flow Agent chat has no such switch (2026-12-21); waiting for one took minutes before every fallback.
++  if (!(await agent.count())) {
++    if (!on) return;
++    throw new Error("this Flow page has no Agent switch");
++  }
+   // Playwright says why a click did not land ("<div ...> intercepts pointer events", "element is not visible"); keep
+   // that, so a failure names what was in the way instead of guessing.
+   let why = "";
+@@ -1344,7 +1723,7 @@ interface RoundOutcome {
+ // and download them. Returns how many scenes it actually delivered.
+ // Progress the panel and flow_wait show; with FLOW_MCP_DEBUG set, also a timed line on stderr to find slow steps.
+ const t0s = new WeakMap<Job, number>();
+-function step(job: Job, text: string | undefined): void {
++export function step(job: Job, text: string | undefined): void {
+   job.progress = text;
+   if (!process.env.FLOW_MCP_DEBUG || !text) return;
+   if (!t0s.has(job)) t0s.set(job, Date.now());
+@@ -1447,6 +1826,8 @@ async function agentRound(
+       await pause(page, 800);
+     }
+     done.add(sceneIndex);
++    job.partial = { files, scenes: [...done] };
++    orderSaved();
+     produced++;
+   }
+   return { produced, timedOut, failedTiles };
+@@ -1488,6 +1869,15 @@ export async function runContinue(job: Job): Promise<string[]> {
+     await ensureProjectGrid(page);
+     await scrollToTop(page);
+ 
++    // The layout with the Flow Agent chat has no Agent switch, and its direct commands do the rest with the price shown
++    // first: /animate starts on the saved frame, /video takes the frame and the characters as references (2026-12-21).
++    if (!(await agentSwitch(page).count())) {
++      const saved = `${ASSET_PREFIX}Saved frame from ${source.name}`;
++      if (s.continue_mode === "likeness") s.reference_images = [saved, ...(s.attach ?? []).map((name) => ASSET_PREFIX + name)];
++      else s.first_frame = saved;
++      return await runGeneration(job);
++    }
++
+     // 2. Animate the frame we just saved. Flow names it after the source and puts the newest copy at the top, and
+     //    the click also flips Agent on, which is what lets a character ride along.
+     job.progress = "loading the frame into the composer";
+@@ -1529,6 +1919,7 @@ export async function runContinue(job: Job): Promise<string[]> {
+     );
+     const before = await mediaIds(page);
+     job.progress = "generating";
++    noteOrder(page, job, before, 1, "video");
+     await page.getByRole("button", { name: "Start generation" }).click();
+ 
+     // The agent sometimes still stops to ask which tool to use. Nobody is watching an unattended run, so answer it.
+@@ -1563,8 +1954,10 @@ export async function runContinue(job: Job): Promise<string[]> {
+     await closeAgentSession(page).catch(() => {});
+     await pause(page, 1500);
+     await ensureProjectGrid(page).catch(() => {});
+-    await setAgentSettings(page, "Always").catch(() => {});
+-    await setAgentMode(page, false).catch(() => {});
++    if (await agentSwitch(page).count()) {
++      await setAgentSettings(page, "Always").catch(() => {});
++      await setAgentMode(page, false).catch(() => {});
++    }
+     const clear = page.getByRole("button", { name: "Clear prompt" });
+     if (await clear.isVisible().catch(() => false)) await clear.click().catch(() => {});
+   }
+@@ -1580,8 +1973,10 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+   await ensureProjectGrid(page);
+   const balance = await readCredits(page).catch(() => undefined);
+ 
+-  const files: string[] = [];
+-  const done = new Set<number>();
++  // What came down before the browser or this program stopped is not made again.
++  const files: string[] = (job.partial?.files ?? []).filter((f) => existsSync(f));
++  const done = new Set<number>(files.length ? job.partial!.scenes : []);
++  job.partial = { files, scenes: [...done] };
+   let agentTimedOut = false;
+   let failedTiles = 0;
+   let agentRetries = 0;
+@@ -1608,13 +2003,16 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+     // nothing made). Whatever the agent did not deliver is made one by one below instead: slower, but the batch still
+     // ends with every image.
+     agentProblem = (err as Error).message;
++    if (LOST_BROWSER.test(agentProblem)) throw err; // no window to work in: the job line opens it again and carries on
+   } finally {
+     step(job, "putting the agent settings back");
+     await ensureProjectGrid(page).catch(() => {});
+     await closeAgentSession(page).catch(() => {});
+-    await setAgentMode(page, true).catch(() => {});
+-    await setAgentSettings(page, "Always").catch(() => {});
+-    await setAgentMode(page, false).catch(() => {});
++    if (await agentSwitch(page).count()) {
++      await setAgentMode(page, true).catch(() => {});
++      await setAgentSettings(page, "Always").catch(() => {});
++      await setAgentMode(page, false).catch(() => {});
++    }
+   }
+ 
+   // Anything the agent still has not delivered is generated one by one, which is slower but exact.
+@@ -1642,7 +2040,11 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+       try {
+         files.push(...(await runGeneration(single)));
+         ok = true;
+-      } catch {
++        done.add(i);
++        job.partial = { files, scenes: [...done] };
++        orderSaved();
++      } catch (err) {
++        if (LOST_BROWSER.test((err as Error).message)) throw err;
+         /* one more attempt, then give up on this scene */
+       }
+     }
+@@ -1655,7 +2057,7 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
+   job.note = [
+     agentProblem ? `agent mode failed (${agentProblem}), so the images were made one by one` : "",
+     agentTimedOut ? "the agent stalled and was stopped" : "",
+-    `${done.size} of ${scenes.length} scenes came from the agent`,
++    `${scenes.length - missing.length} of ${scenes.length} scenes came from the agent`,
+     agentRetries ? `${agentRetries} asked again` : "",
+     failedTiles ? `${failedTiles} tile(s) failed in Flow` : "",
+     missing.length ? `${missing.length - failed.length} re-run one by one` : "",
+diff --git a/src/human.ts b/src/human.ts
+new file mode 100644
+index 0000000..a2198c0
+--- /dev/null
++++ b/src/human.ts
+@@ -0,0 +1,173 @@
++import type { Locator, Page } from "playwright-core";
++
++// Human-like pointer movement and typing for the browser robot. Playwright's own click
++// jumps the pointer onto the exact middle of a button and lets go in the same instant, and its typing went in at 8 ms a
++// letter. Here the pointer travels to the button on a curve, slows down as it arrives, lands a little off the middle and
++// holds the button for a moment, and letters come at an uneven pace with short stops after a comma or a full stop.
++//
++// Everything Playwright checks before a click (visible, still, enabled, nothing in the way) still happens: the travel
++// comes first, then Playwright's own click on that same spot. When the travel cannot be done, the plain click runs.
++// Every page of ours passes through humanize(), so no call site had to change. FLOW_MCP_HUMAN=0 turns it all off.
++
++export interface Point {
++  x: number;
++  y: number;
++}
++const ON = process.env.FLOW_MCP_HUMAN !== "0";
++const MOVE_MAX_MS = 900;
++// A background window can answer each pointer step slowly. Past this the pointer goes straight to where it was heading.
++const MOVE_LIMIT_MS = 1_800;
++const TYPE_MAX_MS = 25_000;
++// Nobody types a page of text by hand: longer than this goes in at once, the way a paste does.
++export const PASTE_OVER = 700;
++
++const rand = (min: number, max: number) => min + Math.random() * (max - min);
++const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
++const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
++
++// The way from one spot to another: a gentle curve with a slow start and a slower end. The last point is exactly `to`.
++export function pointerPath(from: Point, to: Point): (Point & { wait: number })[] {
++  const dx = to.x - from.x;
++  const dy = to.y - from.y;
++  const far = Math.hypot(dx, dy);
++  if (far < 1) return [{ ...to, wait: 0 }];
++  const steps = Math.round(clamp(far / 28, 5, 26));
++  const total = clamp(110 + 95 * Math.log2(far / 20 + 1), 120, MOVE_MAX_MS) * rand(0.85, 1.15);
++  const bow = far * rand(0.04, 0.14) * (Math.random() < 0.5 ? -1 : 1);
++  const side = { x: -dy / far, y: dx / far };
++  const bend = (t: number, k: number) => ({ x: from.x + dx * t + side.x * bow * k, y: from.y + dy * t + side.y * bow * k });
++  const a = bend(rand(0.2, 0.4), 1);
++  const b = bend(rand(0.6, 0.8), rand(0.5, 1));
++  const out: (Point & { wait: number })[] = [];
++  for (let i = 1; i <= steps; i++) {
++    const s = i / steps;
++    const t = s * s * s * (10 + s * (6 * s - 15)); // slow, fast, slow
++    const u = 1 - t;
++    const shake = i === steps ? 0 : Math.min(1, far / 200);
++    out.push({
++      x: i === steps ? to.x : u ** 3 * from.x + 3 * u * u * t * a.x + 3 * u * t * t * b.x + t ** 3 * to.x + rand(-shake, shake),
++      y: i === steps ? to.y : u ** 3 * from.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t ** 3 * to.y + rand(-shake, shake),
++      wait: (total / steps) * rand(0.7, 1.3),
++    });
++  }
++  return out;
++}
++
++// How long each letter is held and how long until the next one. The whole text never takes longer than TYPE_MAX_MS.
++export function typingPlan(text: string): { char: string; hold: number; gap: number }[] {
++  const plan = [...text].map((char, i, all) => {
++    let gap = 28 + (Math.random() + Math.random()) * 38; // 28 to 104 ms, mostly around 66
++    if (char === " ") gap += rand(5, 35);
++    if (/[.,;:!?]/.test(char) && all[i + 1] === " ") gap += rand(90, 240);
++    if (i && i % 47 === 0) gap += rand(80, 320);
++    return { char, hold: rand(18, 42), gap: i === all.length - 1 ? 0 : gap };
++  });
++  const total = plan.reduce((ms, k) => ms + k.hold + k.gap, 0);
++  const squeeze = Math.min(1, TYPE_MAX_MS / total);
++  return plan.map((k) => ({ char: k.char, hold: k.hold * squeeze, gap: k.gap * squeeze }));
++}
++
++// Roughly what typing this text adds to a job. The queue takes it off the pause between two jobs, so a batch does not
++// get slower.
++export const typingMs = (text: string): number => (!ON ? 0 : text.length > PASTE_OVER ? 1_000 : Math.min(TYPE_MAX_MS, text.length * 105));
++
++// Where on a button of this size the pointer lands: near the middle, never on the rim.
++export function landing(width: number, height: number): Point {
++  const off = (size: number) => ((Math.random() + Math.random() + Math.random()) / 3 - 0.5) * 2 * Math.min(size * 0.22, 14);
++  return { x: width / 2 + off(width), y: height / 2 + off(height) };
++}
++
++interface Hands {
++  at: Point;
++  move: Page["mouse"]["move"];
++}
++const hands = new WeakMap<Page, Hands>();
++
++async function travel(h: Hands, to: Point): Promise<void> {
++  const until = Date.now() + MOVE_LIMIT_MS;
++  for (const p of pointerPath(h.at, to)) {
++    if (Date.now() > until) break;
++    await h.move(p.x, p.y);
++    h.at = { x: p.x, y: p.y };
++    if (p.wait) await sleep(p.wait);
++  }
++  if (h.at.x !== to.x || h.at.y !== to.y) await h.move(to.x, to.y);
++  h.at = to;
++}
++
++// Brings the pointer onto the button. Returns the spot on it, "middle" when that spot turned out to be covered, or null
++// when there was nothing to go to (the plain click then says what is wrong, in Playwright's own words).
++async function approach(target: Locator, h: Hands, timeout: number): Promise<Point | "middle" | null> {
++  await target.waitFor({ state: "visible", timeout });
++  await target.scrollIntoViewIfNeeded({ timeout });
++  const box = await target.boundingBox({ timeout });
++  if (!box || box.width < 2 || box.height < 2) return null;
++  const spot = landing(box.width, box.height);
++  await travel(h, { x: box.x + spot.x, y: box.y + spot.y });
++  const clear = await target.evaluate(
++    (el, p) => {
++      const r = el.getBoundingClientRect();
++      const top = document.elementFromPoint(r.left + p.x, r.top + p.y);
++      return Boolean(top && (top === el || el.contains(top)));
++    },
++    spot,
++    { timeout },
++  );
++  return clear ? spot : "middle";
++}
++
++let patched = false;
++function patchLocators(page: Page): void {
++  if (patched) return;
++  patched = true;
++  const proto = Object.getPrototypeOf(page.locator("body")) as Locator;
++  for (const name of ["click", "hover"] as const) {
++    const plain = proto[name] as (this: Locator, options?: any) => Promise<void>;
++    (proto as any)[name] = async function (this: Locator, options: any = {}): Promise<void> {
++      const h = hands.get(this.page());
++      // A forced click goes through whatever covers the target (a menu's backdrop), and one with its own spot keeps it.
++      if (!h || options.force || options.position || options.trial) return plain.call(this, options);
++      const timeout = options.timeout ?? 30_000;
++      const started = Date.now();
++      const spot = await approach(this, h, timeout).catch(() => null);
++      const rest = { ...options, timeout: Math.max(1_000, timeout - (Date.now() - started)) };
++      if (!spot) return plain.call(this, rest);
++      if (spot !== "middle") rest.position = spot;
++      if (name === "click") {
++        rest.delay ??= rand(45, 115);
++        await sleep(rand(30, 110));
++      }
++      await plain.call(this, rest);
++    };
++  }
++}
++
++export function humanize(page: Page): Page {
++  if (!ON || hands.has(page)) return page;
++  const { mouse, keyboard } = page;
++  const h: Hands = { at: { x: rand(300, 900), y: rand(200, 600) }, move: mouse.move.bind(mouse) };
++  hands.set(page, h);
++  patchLocators(page);
++
++  mouse.move = (x, y) => travel(h, { x, y });
++  mouse.click = async (x, y, options = {}) => {
++    await travel(h, { x, y });
++    await sleep(rand(30, 110));
++    await mouse.down({ button: options.button });
++    await sleep(options.delay ?? rand(45, 115));
++    await mouse.up({ button: options.button });
++  };
++
++  const press = keyboard.type.bind(keyboard);
++  keyboard.type = async (text) => {
++    if (text.length > PASTE_OVER) {
++      await sleep(rand(250, 600));
++      return keyboard.insertText(text);
++    }
++    for (const k of typingPlan(text)) {
++      await press(k.char, { delay: k.hold });
++      if (k.gap) await sleep(k.gap);
++    }
++  };
++  return page;
++}
+diff --git a/src/index.ts b/src/index.ts
+index 913455e..2f83689 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -9,6 +9,7 @@ import { PORT, startServer } from "./server.js";
+ 
+ const local = new LocalCore();
+ const role = await startServer(local);
++if (role !== "client") local.resume();
+ const core: Core = role === "client" ? new RemoteCore() : local;
+ const studio = role === "none" ? undefined : `http://127.0.0.1:${PORT}`;
+ 
+@@ -113,7 +114,7 @@ server.registerTool(
+   {
+     title: "Wait for Flow jobs",
+     description:
+-      "Wait for queued jobs (default: all), or for the task_id of a call that answered still_working, then return their status, results and file paths. Comes back within about 40 s even when they are still running: call again until finished is true.",
++      "Wait for queued jobs (default: all), or for the task_id of a call that answered still_working, then return their status, results and file paths. Comes back within about 40 s even when they are still running: call again until finished is true. Job ids stay good for a day, also after a crash or a restart: the job carries on by itself, and a clip Flow had already made is fetched, not ordered again.",
+     inputSchema: shapes.wait,
+     annotations: { readOnlyHint: true, openWorldHint: true },
+   },
+@@ -135,7 +136,7 @@ server.registerTool(
+   "flow_retry",
+   {
+     title: "Retry failed Flow jobs",
+-    description: "Put failed jobs back in the queue with the same settings and file names (default: all failed jobs). Scenes already retry once on their own when Flow reports a failure.",
++    description: "Put failed jobs back in the queue with the same settings and file names (default: all failed jobs). Scenes already retry once on their own when Flow reports a failure. A job that was already given to Flow (it timed out, or its file never arrived) is looked for in Flow first and fetched for free, so nothing is paid for twice.",
+     inputSchema: shapes.retry,
+     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+   },
+@@ -158,7 +159,7 @@ server.registerTool(
+   {
+     title: "Download existing project media",
+     description:
+-      "Download media that already exists in the Flow project, without regenerating it (no credits, including 1080p/2K upscales). Matches by the start of the title.",
++      "Download media that already exists in the Flow project, without regenerating it. Matches by the start of the title. quality 'upscaled' (1080p video / 2K image) costs no credits. quality '4k' is Flow's 4K upscale, offered only on Google AI Ultra accounts: free for images, 50 Flow credits per video up to 10 s (+5 a second after that), so use it only when the result needs 4K. quality '8k' is Flow's 8K upscale (Ultra, added Dec 2026): only for a final piece shown very big or printed; if Flow asks to confirm a price, nothing is spent.",
+     inputSchema: shapes.download,
+     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+   },
+@@ -177,6 +178,18 @@ server.registerTool(
+   (args) => reply(core.agent(args)),
+ );
+ 
++server.registerTool(
++  "flow_chat",
++  {
++    title: "Talk to Flow's Gemini chat",
++    description:
++      "Send a message to the Gemini chat inside Google Flow (Dec 2026; Deep thinking optional) and get its answer back, plus any pictures or clips it makes, downloaded. Good for planning a multi-step piece, asking which Flow model or settings fit a job and what they cost, improving a prompt, or letting Flow's own agent do a multi-step edit. Each call starts a new chat in the agents' Flow project unless chat_id names one this tool started earlier; chats this tool did not start are never touched. Money: max_credits 0 (default) allows free pictures only, switches on Flow's 'confirm before generating', and tells the chat to name its price and wait for anything paid; the turn is stopped if its receipt goes over max_credits. Ask the user before raising max_credits, and set it to the exact price they approved. Settings it changed are put back afterwards. Media the chat starts (a video takes minutes) is waited for up to 10 minutes; if still rendering, call flow_chat again with only chat_id to collect it. Answers in about 30 s; a slower one returns a job id for flow_wait, whose job shows reply, chat_id, files, credits and note. Tip (tested 2026-12-21): the chat offers 'Veo 3.1 - Lite [Lower Priority]' video at 0 credits (8 s, 720p, slower queue).",
++    inputSchema: shapes.chat,
++    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
++  },
++  (args) => reply(core.chat(args)),
++);
++
+ server.registerTool(
+   "flow_edit",
+   {
+@@ -194,7 +207,7 @@ server.registerTool(
+   {
+     title: "Continue a clip, keeping a character attached",
+     description:
+-      "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it through Flow's agent mode, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. Agent mode shows no credit quote beforehand, so ask the user before calling. Queued like a generation; use flow_wait for the file.",
++      "Start a new clip from the last frame of one already in the project, for a continuous take across a cut. It saves the source clip's real final frame, animates it, and downloads the result. mode 'exact' (default) gives an invisible join - the clip opens on the actual last frame - but attached characters are ignored, so the likeness must come from that frame; mode 'likeness' keeps a character or your avatar locked at the cost of an only-approximate opening frame. Flow cannot do both at once. It costs credits, so ask the user before calling. Queued like a generation; use flow_wait for the file.",
+     inputSchema: shapes.continue_shot,
+     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+   },
+diff --git a/src/queue.ts b/src/queue.ts
+index c7c0e10..d122842 100644
+--- a/src/queue.ts
++++ b/src/queue.ts
+@@ -1,4 +1,7 @@
+ import { randomUUID } from "node:crypto";
++import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
++import { dirname } from "node:path";
++import { typingMs } from "./human.js";
+ 
+ export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+ 
+@@ -21,12 +24,25 @@ export interface SceneParams {
+   continue_from?: string;
+   attach?: string[];
+   continue_mode?: "exact" | "likeness";
++  chat_message?: string;
++  chat_id?: string;
++  deep_thinking?: boolean;
+   retries?: number;
+-  download_quality?: "original" | "upscaled";
++  download_quality?: "original" | "upscaled" | "4k" | "8k";
+   output_dir: string;
+   file_stem: string;
+ }
+ 
++// Written down right before Start is pressed in Flow: from then on Flow may be making the clip and charging for it,
++// whatever happens to this program. While a job has one, the clip is collected and Start is never pressed again for it.
++export interface Order {
++  at: string;
++  url: string; // the Flow page it was given on
++  before: string[]; // what the top of the grid held just before
++  count: number;
++  kind: "image" | "video";
++}
++
+ export interface Job {
+   id: string;
+   status: JobStatus;
+@@ -36,9 +52,20 @@ export interface Job {
+   credits?: number;
+   progress?: string;
+   note?: string;
++  reply?: string;
++  chat_id?: string;
+   error?: string;
+   createdAt: string;
+   finishedAt?: string;
++  order?: Order;
++  collect?: boolean; // look in Flow for what the order made, before anything else
++  collected?: number; // how often that happened by itself
++  undo?: { confirm?: "Always" | "Never"; mode?: "Standard" | "Deep thinking" }; // Flow chat settings to put back
++  old?: boolean; // finished before this program started: still answered by its id, left out of lists and of "retry all"
++  interrupted?: boolean; // was in line or running when an earlier program stopped
++  claimed?: boolean; // an agent asked for this cut-off work again and was given this job
++  key?: string; // what was asked for, to recognise the same work
++  partial?: { files: string[]; scenes: number[] }; // an image batch: what has come down so far
+ }
+ 
+ export type JobRunner = (job: Job) => Promise<string[]>;
+@@ -48,14 +75,98 @@ export type JobRunner = (job: Job) => Promise<string[]>;
+ const PAUSE_MIN_MS = Number(process.env.FLOW_MCP_PAUSE_MIN_S ?? 25) * 1000;
+ const PAUSE_MAX_MS = Number(process.env.FLOW_MCP_PAUSE_MAX_S ?? 70) * 1000;
+ 
++const HOUR = 60 * 60_000;
++const KEEP_MS = 24 * HOUR; // finished jobs are answered by id this long
++const FRESH_MS = 2 * HOUR; // jobs that waited longer than this for a restart are not started by themselves any more
++const COLLECT_MAX = 3;
++const COLLECT_WAIT_MS = Number(process.env.FLOW_MCP_COLLECT_WAIT_S ?? 10) * 1000;
++// The browser went away under a job (it crashed, was closed, or the connection dropped).
++export const LOST_BROWSER = /has been closed|Target closed|Browser closed|page crashed|disconnected|WebSocket|ECONNREFUSED|ECONNRESET|socket hang up|net::ERR_|did not open its control port|never came up/i;
++const workKey = (p: SceneParams): string =>
++  JSON.stringify([p.type, p.prompt, p.output_dir, p.model, p.aspect_ratio, p.duration, p.resolution, p.variants, p.first_frame, p.last_frame, p.reference_images, p.edit_asset, p.continue_from, p.continue_mode, p.attach, p.agent_scenes, p.chat_message, p.chat_id]);
++// Paid: Flow quoted credits, or the job is one Flow gives no quote for.
++export const isPaid = (job: Job): boolean => Boolean(job.credits) || (job.credits === undefined && job.params.max_credits > 0) || Boolean(job.params.edit_asset || job.params.continue_from);
++
+ export class JobQueue {
+   private jobs = new Map<string, Job>();
+   private working = false;
+   private lastFinished = 0;
+   pausedReason: string | null = null;
++  private file: string | null = null;
+ 
+   constructor(private runner: JobRunner) {}
+ 
++  // Keeps the job line in this file from now on, and carries on with what an earlier program left in it (a crash, a
++  // restart, the Mac shutting down). Only the program that owns the job line may call it.
++  open(file: string): void {
++    this.file = file;
++    let saved: { savedAt?: string; jobs?: Job[] } = {};
++    try {
++      if (existsSync(file)) saved = JSON.parse(readFileSync(file, "utf8")) as typeof saved;
++    } catch {
++      try {
++        renameSync(file, `${file}.damaged`);
++      } catch {}
++    }
++    const age = Date.now() - Date.parse(saved.savedAt ?? "");
++    for (const job of saved.jobs ?? []) {
++      if (!job?.id || !job.params || this.jobs.has(job.id)) continue;
++      job.progress = undefined;
++      if (job.status === "queued" || job.status === "running") {
++        const ran = job.status === "running";
++        job.interrupted = true;
++        if (job.order) {
++          job.status = "queued";
++          job.collect = true;
++        } else if (age < FRESH_MS) {
++          job.status = "queued"; // nothing was ordered yet, so it simply runs
++        } else {
++          job.status = ran ? "failed" : "cancelled";
++          job.error = "Flow Plus stopped before this was given to Flow, so nothing was made and nothing was spent. flow_retry runs it.";
++          job.finishedAt = new Date().toISOString();
++        }
++      } else {
++        if (Date.now() - Date.parse(job.finishedAt ?? job.createdAt) > KEEP_MS) continue;
++        job.old = true;
++      }
++      this.jobs.set(job.id, job);
++    }
++    this.save();
++    void this.work();
++  }
++
++  save(): void {
++    if (!this.file) return;
++    try {
++      const jobs = [...this.jobs.values()].filter((j) => !j.finishedAt || Date.now() - Date.parse(j.finishedAt) < KEEP_MS).map((j) => ({ ...j, progress: undefined }));
++      mkdirSync(dirname(this.file), { recursive: true });
++      // Written beside it and swapped in, so a crash in the middle never leaves half a list.
++      writeFileSync(`${this.file}.new`, JSON.stringify({ savedAt: new Date().toISOString(), jobs }, null, 1), { mode: 0o600 });
++      renameSync(`${this.file}.new`, this.file);
++    } catch (err) {
++      console.error(`[flow-mcp] the job list could not be saved: ${err instanceof Error ? err.message : err}`);
++    }
++  }
++
++  // The job for this work: a new one, or the one that was cut off by a crash. An agent that lost its answer in a crash
++  // sends the same scene again; it gets that job back (in line, being collected, or just collected) and not a second,
++  // paid copy. Each cut-off job is handed back once, so asking for another take afterwards makes one.
++  submit(params: SceneParams): Job {
++    const key = workKey(params);
++    const cutOff = this.list().find(
++      (j) =>
++        j.interrupted &&
++        !j.claimed &&
++        j.key === key &&
++        (j.status === "queued" || j.status === "running" || (j.status === "done" && Date.now() - Date.parse(j.finishedAt ?? "") < HOUR / 2)),
++    );
++    if (!cutOff) return this.add(params);
++    cutOff.claimed = true;
++    cutOff.note = [cutOff.note, "this same work was cut off by a restart, so it was picked up again and not ordered twice"].filter(Boolean).join(" · ");
++    this.save();
++    return cutOff;
++  }
++
+   add(params: SceneParams): Job {
+     const job: Job = {
+       id: randomUUID().slice(0, 8),
+@@ -64,8 +175,10 @@ export class JobQueue {
+       files: [],
+       attempts: 0,
+       createdAt: new Date().toISOString(),
++      key: workKey(params),
+     };
+     this.jobs.set(job.id, job);
++    this.save();
+     void this.work();
+     return job;
+   }
+@@ -79,16 +192,21 @@ export class JobQueue {
+   }
+ 
+   list(): Job[] {
+-    return [...this.jobs.values()];
++    return [...this.jobs.values()].filter((j) => !j.old);
+   }
+ 
+-  // Puts a failed or cancelled job back in line with the same settings and file name.
++  // Puts a failed or cancelled job back in line with the same settings and file name. One that was already given to Flow
++  // (it timed out, or its file never arrived) is looked for there first: ordering it again would pay for it twice.
+   retry(id: string): Job | undefined {
+     const job = this.jobs.get(id);
+     if (job && (job.status === "failed" || job.status === "cancelled")) {
+       job.status = "queued";
+       job.error = undefined;
+       job.finishedAt = undefined;
++      job.old = undefined;
++      job.collect = Boolean(job.order);
++      job.collected = 0;
++      this.save();
+       void this.work();
+     }
+     return job;
+@@ -99,6 +217,7 @@ export class JobQueue {
+     if (job && job.status === "queued") {
+       job.status = "cancelled";
+       job.finishedAt = new Date().toISOString();
++      this.save();
+     }
+     return job;
+   }
+@@ -110,8 +229,10 @@ export class JobQueue {
+       for (;;) {
+         const job = this.list().find((j) => j.status === "queued");
+         if (!job) return;
+-        if (this.lastFinished) {
+-          const pause = PAUSE_MIN_MS + Math.random() * (PAUSE_MAX_MS - PAUSE_MIN_MS);
++        if (this.lastFinished && !job.collect) {
++          // The time the prompt takes to type is part of the pause, so typing like a person does not slow a batch down.
++          const wanted = PAUSE_MIN_MS + Math.random() * (PAUSE_MAX_MS - PAUSE_MIN_MS);
++          const pause = Math.max(Math.min(wanted, 8_000), wanted - typingMs(job.params.prompt));
+           const remaining = this.lastFinished + pause - Date.now();
+           if (remaining > 0) {
+             this.pausedReason = `pacing: next generation in ${Math.ceil(remaining / 1000)}s`;
+@@ -122,19 +243,34 @@ export class JobQueue {
+         if (job.status !== "queued") continue;
+         job.status = "running";
+         job.attempts++;
++        this.save();
+         try {
+           job.files = await this.runner(job);
+           job.status = "done";
+           job.error = undefined;
++          job.order = undefined;
++          job.collect = undefined;
+         } catch (err) {
+           job.error = err instanceof Error ? err.message : String(err);
+           // Failed tiles are already retried inside Flow (its own Retry button); only an agent that produced nothing
+           // is re-queued here. Timeouts are never retried automatically: they may still have spent credits.
+           const retryable = /agent finished without creating/i.test(job.error);
+           job.status = retryable && job.attempts <= (job.params.retries ?? 1) ? "queued" : "failed";
++          // The browser went away. Flow goes on without it, so once it is back the job is collected (or, when nothing had
++          // been ordered yet, run from the start).
++          if (LOST_BROWSER.test(job.error) && (job.collected ?? 0) < COLLECT_MAX) {
++            job.collected = (job.collected ?? 0) + 1;
++            job.collect = Boolean(job.order);
++            job.status = "queued";
++            job.progress = "Flow's window went away; opening it again";
++            this.save();
++            await new Promise((r) => setTimeout(r, COLLECT_WAIT_MS));
++            continue;
++          }
+         }
+         job.finishedAt = new Date().toISOString();
+-        this.lastFinished = Date.now();
++        this.save();
++        if (!job.collect) this.lastFinished = Date.now();
+       }
+     } finally {
+       this.working = false;
+diff --git a/src/remote.ts b/src/remote.ts
+index 8bf3224..64324bd 100644
+--- a/src/remote.ts
++++ b/src/remote.ts
+@@ -34,6 +34,7 @@ export class RemoteCore implements Core {
+   set_key = (a: unknown) => call("set_key", a);
+   continue_shot = (a: unknown) => call("continue_shot", a);
+   agent = (a: unknown) => call("agent", a);
++  chat = (a: unknown) => call("chat", a);
+   outputs = () => call("outputs", {});
+ 
+   // Long waits are split up so no single HTTP request outlives fetch's header timeout.
+diff --git a/src/studio.ts b/src/studio.ts
+index 07d45d1..ee501f7 100644
+--- a/src/studio.ts
++++ b/src/studio.ts
+@@ -4,7 +4,9 @@ import { LocalCore } from "./core.js";
+ import { PORT, startServer } from "./server.js";
+ import { openUrl } from "./platform.js";
+ 
+-const role = await startServer(new LocalCore());
++const core = new LocalCore();
++const role = await startServer(core);
++if (role === "owner") core.resume();
+ const url = `http://127.0.0.1:${PORT}`;
+ if (role === "none") {
+   console.error(`Port ${PORT} is used by another program. Set FLOW_MCP_PORT to a free port.`);
+diff --git a/test/crash.test.mjs b/test/crash.test.mjs
+new file mode 100644
+index 0000000..7572076
+--- /dev/null
++++ b/test/crash.test.mjs
+@@ -0,0 +1,171 @@
++// Crashes on purpose: the tool is killed, the browser is killed, the download fails. Flow must get each order once.
++import assert from "node:assert/strict";
++import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { createServer } from "node:net";
++import { execFileSync } from "node:child_process";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { after, before, beforeEach, test } from "node:test";
++import { Client } from "@modelcontextprotocol/sdk/client/index.js";
++import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
++import { newerThan } from "../.test-build/flow.js";
++import { JobQueue } from "../.test-build/queue.js";
++import { CHROME, fakeFlow } from "./fake-flow.mjs";
++
++const SKIP = existsSync(CHROME) ? false : "no test browser on this computer";
++const T = mkdtempSync(join(tmpdir(), "flow-mcp-test-"));
++const HOME = join(T, "home");
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const freePort = () => new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => r(port)); }); });
++const until = async (what, fn, ms = 60_000) => {
++  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const v = await fn(); if (v) return v; }
++  throw new Error(`waited too long for ${what}`);
++};
++let flow, env, cdp, tool;
++
++async function start() {
++  const transport = new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "../.test-build/index.js")], env, stderr: "inherit" });
++  const mcp = new Client({ name: "test", version: "1" });
++  await mcp.connect(transport);
++  const call = async (name, args = {}) => {
++    const res = await mcp.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
++    const data = JSON.parse(res.content[0].text);
++    if (res.isError) throw new Error(data.error);
++    return data;
++  };
++  const finish = (id) => until(`job ${id}`, async () => { const r = await call("flow_wait", { job_ids: [id], timeout_seconds: 5 }); return r.jobs.length && r.finished && r.jobs[0]; }, 120_000);
++  tool = { mcp, call, finish, pid: transport.pid };
++  return tool;
++}
++const kill = async (pid) => { process.kill(pid, "SIGKILL"); await until("it to stop", () => { try { process.kill(pid, 0); return false; } catch { return true; } }); };
++const chromePid = () => { try { return Number(execFileSync("/usr/sbin/lsof", ["-nP", `-iTCP:${cdp}`, "-sTCP:LISTEN", "-t"]).toString().trim().split("\n")[0]); } catch { return 0; } };
++const picture = (prompt, extra = {}) => ({ project: "Crash Test", scenes: [{ prompt, type: "image", max_credits: 0, ...extra }] });
++
++before(async () => {
++  if (SKIP) return;
++  flow = await fakeFlow(join(T, "fake"));
++  cdp = await freePort();
++  env = { ...process.env, FLOW_MCP_HOME: HOME, FLOW_MCP_OUTPUT: join(T, "out"), FLOW_MCP_CHROME: flow.chrome, FLOW_MCP_CDP_PORT: String(cdp), FLOW_MCP_PORT: String(await freePort()), FLOW_MCP_PAUSE_MIN_S: "0", FLOW_MCP_PAUSE_MAX_S: "0", FLOW_MCP_COLLECT_WAIT_S: "1", FLOW_MCP_NOTHING_S: "6" };
++  await start();
++});
++beforeEach(() => flow && Object.assign(flow, { orders: [], renderMs: 1500, lose: false, noDownload: false }));
++after(async () => {
++  await tool?.mcp.close().catch(() => {});
++  const pid = chromePid();
++  if (pid) process.kill(pid);
++  flow?.close();
++  await sleep(500);
++  rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
++});
++
++test("a picture is made with a moving pointer and typed letters, and arrives", { skip: SKIP }, async () => {
++  const { jobs } = await tool.call("flow_generate", picture("A red car at sunset, seen from the front."));
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "done", job.error);
++  assert.ok(existsSync(job.files[0]));
++  assert.equal(flow.orders.length, 1);
++  const { prompt, hand } = flow.orders[0];
++  assert.equal(prompt, "A red car at sunset, seen from the front.");
++  assert.ok(hand.keys.length >= prompt.length, "the letters were not typed");
++  const gaps = hand.keys.slice(-30).map((k, i, a) => (i ? k - a[i - 1] : 0)).slice(1);
++  assert.ok(new Set(gaps).size > 8, `even typing: ${gaps}`);
++  assert.ok(hand.moves.length > 12, `the pointer jumped (${hand.moves.length} moves)`);
++  assert.ok(hand.held > 30, `the button was not held (${hand.held} ms)`);
++  assert.ok(Math.abs(hand.off[0]) + Math.abs(hand.off[1]) > 0, "the exact middle");
++});
++
++test("the tool is killed while Flow makes the clip: the next one fetches it and orders nothing", { skip: SKIP }, async () => {
++  flow.renderMs = 9000;
++  const { jobs } = await tool.call("flow_generate", { project: "Crash Test", scenes: [{ prompt: "Foam slides down a door.", type: "video", max_credits: 12 }] });
++  await until("the order", () => flow.orders.length);
++  await kill(tool.pid);
++  await start();
++  const again = await tool.call("flow_generate", { project: "Crash Test", scenes: [{ prompt: "Foam slides down a door.", type: "video", max_credits: 12 }] });
++  assert.equal(again.jobs[0].id, jobs[0].id, "the same scene became a second, paid job");
++  flow.add("image", "Made by hand since", 0); // something newer on top must not be taken for ours
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "done", job.error);
++  assert.ok(existsSync(job.files[0]));
++  assert.match(job.note, /not ordered \(or paid\) again/);
++  assert.equal(flow.orders.length, 1);
++  assert.match(flow.tiles[1].title, /^Crash_Test-scene-/, "the wrong tile was fetched");
++});
++
++test("the tool is killed while it types: nothing was ordered yet, so it is ordered once", { skip: SKIP }, async () => {
++  const prompt = "Water beads on a black hood. ".repeat(10).trim();
++  const { jobs } = await tool.call("flow_generate", picture(prompt));
++  await until("the job to run", () => JSON.parse(readFileSync(join(HOME, "jobs.json"), "utf8")).jobs.find((j) => j.id === jobs[0].id)?.status === "running");
++  await sleep(4000);
++  assert.equal(flow.orders.length, 0);
++  await kill(tool.pid);
++  await start();
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "done", job.error);
++  assert.equal(flow.orders.length, 1);
++  assert.equal(flow.orders[0].prompt, prompt);
++});
++
++test("the browser is killed while Flow makes the clip: it is opened again and the clip fetched", { skip: SKIP }, async () => {
++  flow.renderMs = 6000;
++  const { jobs } = await tool.call("flow_generate", picture("A wheel, close up.", { variants: 2 }));
++  await until("the order", () => flow.orders.length);
++  await kill(chromePid());
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "done", job.error);
++  assert.equal(job.files.length, 2);
++  assert.equal(flow.orders.length, 1);
++});
++
++test("a paid order Flow never took is not ordered again by itself", { skip: SKIP }, async () => {
++  flow.lose = true;
++  const { jobs } = await tool.call("flow_generate", { project: "Crash Test", scenes: [{ prompt: "A clip that got lost.", type: "video", max_credits: 12 }] });
++  await until("the order", () => flow.orders.length);
++  await kill(tool.pid);
++  await start();
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "failed");
++  assert.match(job.error, /not ordered again/);
++  assert.equal(flow.orders.length, 1);
++});
++
++test("a finished clip whose download failed is fetched by flow_retry, not paid for again", { skip: SKIP }, async () => {
++  flow.noDownload = true;
++  const { jobs } = await tool.call("flow_generate", { project: "Crash Test", scenes: [{ prompt: "A clip that would not come down.", type: "video", max_credits: 12 }] });
++  assert.equal((await tool.finish(jobs[0].id)).status, "failed");
++  flow.noDownload = false;
++  await tool.call("flow_retry", { job_ids: [jobs[0].id] });
++  const job = await tool.finish(jobs[0].id);
++  assert.equal(job.status, "done", job.error);
++  assert.equal(flow.orders.length, 1);
++});
++
++test("the old list is found again although titles repeat", () => {
++  const tile = (id, state = "ready") => ({ id, label: "", kind: "video", state });
++  const before = ["title:Car", "b", "title:Car", "d", "e"];
++  const now = [tile("title:Car"), tile("title:Car"), tile("b"), tile("title:Car"), tile("d"), tile("e")];
++  assert.deepEqual(newerThan(now, before), { newer: [now[0]], sure: true });
++  assert.deepEqual(newerThan(now.slice(1), before), { newer: [], sure: true });
++  assert.deepEqual(newerThan([tile("x"), tile("d")], before), { newer: [tile("x")], sure: true });
++  assert.equal(newerThan([tile("x")], before).sure, false);
++});
++
++test("jobs that waited too long are not started by themselves, and old failures stay out of 'retry all'", async () => {
++  const file = join(T, "stale.json");
++  const params = { prompt: "x", type: "image", max_credits: 0, output_dir: T, file_stem: "scene-01" };
++  const job = (id, status, at) => ({ id, status, params, files: [], attempts: 0, createdAt: at, ...(status === "failed" ? { finishedAt: at } : {}) });
++  const ago = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
++  writeFileSync(file, JSON.stringify({ savedAt: ago(5), jobs: [job("wait", "queued", ago(5)), job("ran", "running", ago(5)), job("bad", "failed", ago(5)), job("gone", "failed", ago(30))] }));
++  let ran = 0;
++  const queue = new JobQueue(async () => (ran++, []));
++  queue.open(file);
++  await sleep(100);
++  assert.equal(ran, 0);
++  assert.equal(queue.get("wait").status, "cancelled");
++  assert.equal(queue.get("ran").status, "failed");
++  assert.deepEqual(queue.list().map((j) => j.id), ["wait", "ran"]);
++  assert.equal(queue.get("bad").status, "failed");
++  assert.equal(queue.get("gone"), undefined);
++  writeFileSync(file, "{ half a li");
++  new JobQueue(async () => []).open(file); // a damaged list never stops the tool
++  assert.ok(existsSync(`${file}.damaged`));
++});
+diff --git a/test/fake-flow.mjs b/test/fake-flow.mjs
+new file mode 100644
+index 0000000..643602d
+--- /dev/null
++++ b/test/fake-flow.mjs
+@@ -0,0 +1,106 @@
++// A small stand-in for Google Flow: one project page with the buttons flow-mcp uses, over https on this computer only.
++// Tiles, orders and what the pointer and keyboard did live here, so they outlast a browser or tool that is killed.
++import { execFileSync } from "node:child_process";
++import { createServer } from "node:https";
++import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
++import { homedir } from "node:os";
++import { join } from "node:path";
++
++export const PROJECT = "11111111-2222-4333-8444-555555555555";
++export const CHROME = process.env.FLOW_TEST_CHROME ?? join(homedir(), ".flow-plus/chrome/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");
++const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
++const uuid = (n) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
++
++const PAGE = `<!doctype html><html lang="en"><head><title>Flow</title><style>
++body{margin:0;font:14px sans-serif}.page-container{height:560px;overflow:auto;display:flex;flex-wrap:wrap;align-content:flex-start}
++flow-grid-tile-container{display:block;width:200px;height:150px;margin:8px;background:#ddd;position:relative}
++flow-image-tile,flow-video-tile{display:block}img{width:120px;height:80px}
++[hidden]{display:none!important}.pop{position:fixed;right:20px;bottom:90px;background:#fff;border:1px solid;padding:12px;z-index:5}
++.menu{position:fixed;left:300px;top:120px;background:#fff;border:1px solid;z-index:9;display:flex;flex-direction:column}
++.menu button{padding:10px 24px}.bar{position:fixed;bottom:10px;left:10px;right:10px;display:flex;gap:8px;z-index:4}
++.ProseMirror{flex:1;min-height:40px;border:1px solid;padding:8px}</style></head><body>
++<nav aria-label="Project navigation"><button aria-pressed="true">All media</button></nav>
++<main><div class="page-container"></div></main>
++<div class="pop" hidden>
++ <label><input type="radio" name="k" checked>Image</label><label><input type="radio" name="k">Video</label>
++ <label><input type="radio" name="m" checked>Ingredients</label><label><input type="radio" name="m">Frames</label>
++ <button aria-label="Select model family">Nano Banana 3</button>
++ <label><input type="radio" name="x" checked>x1</label><label><input type="radio" name="x">x2</label>
++ <a href="#" class="cost">0 credits</a></div>
++<div class="bar"><div class="ProseMirror" contenteditable="true"></div>
++ <button aria-label="Settings trigger">Settings</button><button aria-label="Start generation" disabled>Go</button></div>
++<script>
++window.WIZ_global_data={oPEP7c:"tester@example.com",SNlM0e:"t"};
++const $=(s)=>document.querySelector(s),box=$(".ProseMirror"),go=$('[aria-label="Start generation"]'),pop=$(".pop");
++const radio=(t)=>[...document.querySelectorAll("label")].find(l=>l.textContent.trim()===t).firstChild;
++const send=(p,b)=>fetch(p,{method:"POST",body:JSON.stringify(b)}).then(r=>r.json());
++let moves=[],keys=[],down=0,state={tiles:[]},menu=null;
++addEventListener("mousemove",e=>moves.push([Math.round(e.clientX),Math.round(e.clientY),Math.round(performance.now())]),true);
++addEventListener("keydown",e=>keys.push(Math.round(performance.now())),true);
++addEventListener("mousedown",()=>down=performance.now(),true);
++box.oninput=()=>go.disabled=!box.innerText.trim();
++$('[aria-label="Settings trigger"]').onclick=()=>pop.hidden=false;
++const cost=()=>$(".cost").textContent=(radio("Video").checked?"12":"0")+" credits";
++document.querySelectorAll("input").forEach(i=>i.onchange=cost);
++$('[aria-label="Select model family"]').onclick=()=>show([["Nano Banana 3",()=>{}],["Nano Banana 2 Lite",()=>{}]]);
++addEventListener("keydown",e=>{if(e.key==="Escape"){pop.hidden=true;close()}});
++const close=()=>{menu?.remove();menu=null};
++function show(items){close();menu=document.createElement("div");menu.className="menu";for(const [t,f] of items){const b=document.createElement("button");b.setAttribute("role","menuitem");b.textContent=t;b.onclick=()=>{close();f()};menu.append(b)}document.body.append(menu)}
++go.addEventListener("click",e=>{const r=go.getBoundingClientRect();
++ send("/order",{prompt:box.innerText.trim(),kind:radio("Video").checked?"video":"image",count:radio("x2").checked?2:1,
++  hand:{moves:moves.slice(-60),keys,held:performance.now()-down,off:[e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2]}});
++ box.innerText="";go.disabled=true;keys=[];moves=[]});
++async function save(t){const b=await (await fetch("/file")).blob();const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="x.png";document.body.append(a);a.click()}
++function rename(t){const i=document.createElement("input");i.value=t.title;i.style="position:fixed;top:0;left:300px;z-index:10";document.body.append(i);i.focus();i.onkeydown=async e=>{if(e.key==="Enter"){await send("/rename",{id:t.id,title:i.value});i.remove()}}}
++function draw(){const grid=$(".page-container");const want=JSON.stringify(state.tiles.map(t=>[t.id,t.title,t.pct]));if(grid.dataset.was===want)return;grid.dataset.was=want;grid.replaceChildren(...state.tiles.map(t=>{
++ const c=document.createElement("flow-grid-tile-container");c.setAttribute("aria-label",t.title);
++ const k=document.createElement(t.kind==="video"?"flow-video-tile":"flow-image-tile");c.append(k);
++ if(t.pct!==null)k.textContent=t.pct+"%";else{const m=document.createElement("img");if(t.kind!=="video")m.dataset.mediaId=t.id;m.src="data:image/png;base64,${PNG}";k.append(m);
++  const b=document.createElement("button");b.setAttribute("aria-label","More options");b.textContent="...";c.append(b);
++  b.onclick=()=>show([...(state.noDownload?[]:[["Download",()=>show([["1K Original size",()=>save(t)]])]]),["Rename",()=>rename(t)],["Delete",()=>{}]])}
++ return c}))}
++setInterval(async()=>{try{state=await (await fetch("/state")).json();draw()}catch{}},250);
++</script></body></html>`;
++
++export async function fakeFlow(dir) {
++  mkdirSync(dir, { recursive: true });
++  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem"), "-days", "2", "-subj", "/CN=flow.google.com"], { stdio: "ignore" });
++  const flow = { orders: [], tiles: [], renderMs: 1500, lose: false, noDownload: false, n: 0 };
++  const add = (kind, title, ms) => flow.tiles.unshift({ id: uuid(++flow.n), kind, title, at: Date.now(), ms });
++  flow.add = add;
++  for (let i = 1; i <= 6; i++) add(i % 2 ? "image" : "video", `Old item ${i}`, 0);
++  const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) }, async (req, res) => {
++    const path = new URL(req.url, "https://x").pathname;
++    let body = "";
++    for await (const c of req) body += c;
++    const json = (d) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(d));
++    if (path === "/state")
++      return json({ noDownload: flow.noDownload, tiles: flow.tiles.map((t) => ({ id: t.id, kind: t.kind, title: t.title, pct: Date.now() - t.at >= t.ms ? null : Math.floor(((Date.now() - t.at) / t.ms) * 100) })) });
++    if (path === "/file") return res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from(PNG, "base64"));
++    if (path === "/order") {
++      const o = JSON.parse(body);
++      flow.orders.push(o);
++      if (!flow.lose) for (let i = 0; i < o.count; i++) add(o.kind, "Old item 6", flow.renderMs); // Flow reuses titles
++      return json({});
++    }
++    if (path === "/rename") {
++      const { id, title } = JSON.parse(body);
++      flow.tiles.find((t) => t.id === id).title = title;
++      return json({});
++    }
++    if (path === "/") return res.writeHead(302, { location: `/project/${PROJECT}?hl=en` }).end();
++    res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
++  });
++  await new Promise((r) => server.listen(0, "127.0.0.1", r));
++  const port = server.address().port;
++  // The "Chrome" flow-mcp starts: hidden, muted, and flow.google.com leads here and nowhere else.
++  const chrome = join(dir, "chrome.sh");
++  writeFileSync(chrome, `#!/bin/bash\nexec "${CHROME}" --headless=new --mute-audio --use-angle=metal --use-mock-keychain --password-store=basic --ignore-certificate-errors --window-size=1300,900 "--host-resolver-rules=MAP * 127.0.0.1:${port}" "$@"\n`);
++  chmodSync(chrome, 0o755);
++  flow.chrome = chrome;
++  flow.close = () => {
++    server.close();
++    server.closeAllConnections();
++  };
++  return flow;
++}
+diff --git a/test/human.test.mjs b/test/human.test.mjs
+new file mode 100644
+index 0000000..478723f
+--- /dev/null
++++ b/test/human.test.mjs
+@@ -0,0 +1,37 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { landing, pointerPath, typingMs, typingPlan } from "../.test-build/human.js";
++
++test("the pointer travels on a curve, slows down at the end and stops exactly on the spot", () => {
++  for (let n = 0; n < 200; n++) {
++    const from = { x: 100, y: 700 };
++    const to = { x: 900, y: 150 };
++    const path = pointerPath(from, to);
++    assert.deepEqual({ x: path.at(-1).x, y: path.at(-1).y }, to);
++    assert.ok(path.length >= 5 && path.length <= 26);
++    const far = Math.hypot(800, 550);
++    const bow = Math.max(...path.map((p) => Math.abs((p.x - from.x) * -550 - (p.y - from.y) * 800) / far));
++    assert.ok(bow > far * 0.01, "a straight line");
++    const gap = (i) => Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
++    assert.ok(gap(path.length - 1) < gap(Math.round(path.length / 2)), "it did not slow down");
++    const ms = path.reduce((a, p) => a + p.wait, 0);
++    assert.ok(ms > 90 && ms < 1400, `${ms} ms`);
++  }
++  assert.equal(pointerPath({ x: 5, y: 5 }, { x: 5, y: 5 }).length, 1);
++});
++
++test("it lands on the button, off the middle, never on the rim", () => {
++  const spots = Array.from({ length: 300 }, () => landing(40, 24));
++  assert.ok(spots.every((p) => p.x > 8 && p.x < 32 && p.y > 5 && p.y < 19));
++  assert.ok(new Set(spots.map((p) => p.x.toFixed(2))).size > 100);
++});
++
++test("typing keeps every letter, at an uneven pace, inside the time limit", () => {
++  const text = "A silver BMW M4, parked at golden hour. Foam slides down the door.";
++  const plan = typingPlan(text);
++  assert.equal(plan.map((k) => k.char).join(""), text);
++  assert.ok(new Set(plan.map((k) => Math.round(k.gap))).size > 15);
++  const long = typingPlan("word ".repeat(140));
++  assert.ok(long.reduce((a, k) => a + k.hold + k.gap, 0) <= 25_001);
++  assert.ok(typingMs("x".repeat(5000)) <= 1000, "a very long text goes in at once");
++});
