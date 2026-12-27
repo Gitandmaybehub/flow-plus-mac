@@ -19,7 +19,7 @@ const OFF_SCREEN = { left: -12000, top: 5000 };
 // Every app that comes to the front, one report each, until it is stopped.
 const macListener = () => spawn("/usr/bin/lsappinfo", ["listen", "+becameFrontmost", "forever"], { stdio: ["ignore", "pipe", "ignore"] });
 const macHide = (appId) =>
-  spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", `ObjC.import("AppKit"); const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("${appId}"); for (let i = 0; i < all.count; i++) all.objectAtIndex(i).hide`], { stdio: "ignore" }).on("error", () => {});
+  spawn("/usr/bin/osascript", ["-l", "JavaScript", "-e", `ObjC.import("AppKit"); const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(${JSON.stringify(String(appId))}); for (let i = 0; i < all.count; i++) all.objectAtIndex(i).hide`], { stdio: "ignore" }).on("error", () => {});
 
 // Puts a window back off the screen when it is on it. Its size stays, and no window changes place with another. Chrome
 // opens the phone's tall window at the top of the screen, where a strip of it shows all the way down the left edge, so

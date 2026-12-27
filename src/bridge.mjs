@@ -111,7 +111,20 @@ const owned = new Set();
 // What the panel's names in the page start with. A test may share its Chrome with the real helper, so it uses its own.
 const PANEL = TEST ? "__flowPlusTest" : "__flowPlus";
 
+function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {}
+}
+
+ensurePrivateDir(HOME);
 mkdirSync(CACHE, { recursive: true });
+if (existsSync(PROFILE)) {
+  try {
+    chmodSync(PROFILE, 0o700);
+  } catch {}
+}
 const log = (...a) => {
   const line = `${new Date().toLocaleString("en-US", { hour12: true })}  ${a.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")}`;
   freshLog();
@@ -459,7 +472,8 @@ async function cdpUp() {
 // request to it and just opens the window. hidden: starts Flow Plus with no window at all, for the agents (a window
 // of his would jump in front of whatever he is doing).
 function openWindow({ hidden = false } = {}) {
-  mkdirSync(PROFILE, { recursive: true });
+  ensurePrivateDir(HOME);
+  ensurePrivateDir(PROFILE);
   const child = spawn(
     CHROME,
     [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${CDP_PORT}`, "--no-first-run", "--no-default-browser-check",
@@ -560,9 +574,10 @@ async function mediaInfo(page, mediaId) {
   // Generated clips use flow-content.google/image/<id>, uploads use storage.googleapis.com/.../image/<id>; a clip is
   // the same link with /video/ in place of /image/.
   const text = JSON.stringify(rec ?? "");
-  const v = text.match(new RegExp(`https://[^"\\\\]+/video/${mediaId}[^"\\\\]*`));
+  const safeId = String(mediaId ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const v = text.match(new RegExp(`https://[^"\\\\]+/video/${safeId}[^"\\\\]*`));
   if (v) return { url: v[0], video: true };
-  const m = text.match(new RegExp(`https://[^"\\\\]+/image/${mediaId}[^"\\\\]*`));
+  const m = text.match(new RegExp(`https://[^"\\\\]+/image/${safeId}[^"\\\\]*`));
   return m ? { url: m[0], video: false } : null;
 }
 async function mediaUrl(page, mediaId) {
@@ -586,11 +601,13 @@ const readPart = (file, i) => {
   const size = statSync(file).size;
   const start = i * PART;
   const buf = Buffer.alloc(Math.max(0, Math.min(PART, size - start)));
-  const fd = openSync(file, "r");
-  try {
-    readSync(fd, buf, 0, buf.length, start);
-  } finally {
-    closeSync(fd);
+  if (buf.length > 0) {
+    const fd = openSync(file, "r");
+    try {
+      readSync(fd, buf, 0, buf.length, start);
+    } finally {
+      closeSync(fd);
+    }
   }
   return { buf, parts: Math.max(1, Math.ceil(size / PART)) };
 };
@@ -917,7 +934,7 @@ function runUpscaler(src, out, short, madeAt) {
     child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err.trim().split("\n").pop() || `The upscaler stopped (${code}).`))));
   });
 }
-function upscaleFile(link, upId, short, madeAt) {
+function upscaleFile(link, upId, short, madeAt, opts = {}) {
   const out = join(UPSCALED, `${upId}.mp4`);
   if (existsSync(out)) return out;
   if (!upscales.has(upId)) {
@@ -927,7 +944,7 @@ function upscaleFile(link, upId, short, madeAt) {
       const src = join(UPSCALED, `${upId}.source.mp4`);
       const part = join(UPSCALED, `${upId}.part.mp4`);
       try {
-        await downloadVideo(link, src);
+        await downloadVideo(link, src, opts);
         await runUpscaler(src, part, short, madeAt);
         renameSync(part, out);
         return out;
@@ -956,7 +973,8 @@ async function upscaleForFlow(route, page) {
     const started = Date.now();
     const [w, h, length] = rec[7][1]; // the size the clip was made at (fixClips)
     // The full-quality file when the Mac still has it: far better than Google's smaller copy.
-    await upscaleFile(clips.get(id).file ? `file://${clips.get(id).file}` : link, upId, short, Math.min(w, h));
+    const localFile = clips.get(id).file;
+    await upscaleFile(localFile ? `file://${localFile}` : link, upId, short, Math.min(w, h), { allowLocalFile: Boolean(localFile) });
     const up = JSON.parse(JSON.stringify(rec));
     const even = (x) => Math.round(x / 2) * 2;
     const url = `https://flow.google.com/__flowplus/upscaled/${upId}`;
@@ -1886,13 +1904,24 @@ async function onFile(route) {
   const [kind, last] = url.pathname.split("/").slice(-2);
   // Flow adds "=d" (download) or "=mm,..." after the last "=" of a video link.
   const name = last.split("=")[0];
-  const file = kind === "sound" ? soundFile(decodeURIComponent(last))
+  let decoded;
+  if (kind === "sound") {
+    try {
+      decoded = decodeURIComponent(last);
+    } catch {
+      return route.fulfill({ status: 400, body: "" });
+    }
+  }
+  const file = kind === "sound" ? soundFile(decoded)
     : kind === "upscaled" ? (/^[\w-]+$/.test(name) ? join(UPSCALED, `${name}.mp4`) : null)
     : kind === "original" ? flowPlusClips().get(name)?.file
     : serving.get(last);
   if (!file || !existsSync(file)) return route.fulfill({ status: 404, body: "" });
   if (url.searchParams.has("part")) {
-    const { buf, parts } = readPart(file, Number(url.searchParams.get("part")) || 0);
+    const rawPart = url.searchParams.get("part");
+    const part = Number(rawPart);
+    if (rawPart === "" || !Number.isSafeInteger(part) || part < 0) return route.fulfill({ status: 400, body: "" });
+    const { buf, parts } = readPart(file, part);
     return route.fulfill({ status: 200, body: buf, contentType: "application/octet-stream", headers: { "x-parts": String(parts), "cache-control": "no-store" } });
   }
   const type = kind === "sound" ? (file.endsWith(".wav") ? "audio/wav" : "audio/mpeg") : "video/mp4";
@@ -2109,7 +2138,8 @@ function sameOrigin(req) {
   if (!origin) return req.method === "GET" || req.method === "HEAD";
   try {
     const host = new URL(origin).host;
-    return host === req.headers.host || host === req.headers["x-forwarded-host"];
+    const fwd = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"].trim() : "";
+    return host === req.headers.host || (PHONE_HOST.test(fwd) && host === fwd);
   } catch {
     return false;
   }
@@ -2185,19 +2215,35 @@ function startPhone() {
 // windows: browsers always name the page in Origin, and a page that renamed itself to reach this port (DNS rebinding)
 // still shows its own name in Host.
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const HTTP_BODY_LIMIT = 1024 * 1024;
 function startHttp() {
   const server = http.createServer(async (req, res) => {
-    const send = (code, obj) => {
-      res.writeHead(code, { "content-type": "application/json" });
+    const send = (code, obj, extraHeaders = {}) => {
+      res.writeHead(code, { "content-type": "application/json", ...extraHeaders });
       res.end(JSON.stringify(obj));
+    };
+    const rejectLarge = () => {
+      res.writeHead(413, { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify({ error: "Request body too large (1 MB limit)." }), () => {
+        if (!req.complete) req.destroy();
+      });
     };
     if (req.headers.origin || !LOCAL_HOST.test(req.headers.host ?? "")) {
       req.resume();
       return send(403, { error: "Only programs on this Mac may use the Flow Plus helper." });
     }
+    if (Number(req.headers["content-length"]) > HTTP_BODY_LIMIT) {
+      return rejectLarge();
+    }
     try {
-      let body = "";
-      for await (const c of req) body += c;
+      const chunks = [];
+      let size = 0;
+      for await (const c of req) {
+        size += c.length;
+        if (size > HTTP_BODY_LIMIT) return rejectLarge();
+        chunks.push(c);
+      }
+      const body = Buffer.concat(chunks).toString("utf8");
       const data = body ? JSON.parse(body) : {};
       if (req.method === "GET" && req.url === "/health")
         return send(200, { ok: true, windows: flowPages().filter((p) => !live.isPhonePage(p)).length, jobs: jobs.size, service: SERVICE, phone: live.connected() });

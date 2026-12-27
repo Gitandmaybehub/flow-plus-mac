@@ -42,11 +42,11 @@ test("a busy server while a paid FLUX picture is made or downloaded does not los
   const answers = [() => new Response("busy", { status: 503 }), () => { throw new TypeError("terminated"); }, () => Response.json({ status: "Pending" }), "old", "new"];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     asked.push(url);
-    if (init?.method === "POST") return Response.json({ polling_url: "https://bfl.test/poll" });
+    if (init?.method === "POST") return Response.json({ polling_url: "https://api.bfl.ai/poll" });
     if (url.endsWith("/old")) return new Response("gone", { status: 403 });
     if (url.endsWith("/new")) return new Response("picture", { headers: { "content-type": "image/png" } });
     const next = answers.shift();
-    return typeof next === "string" ? Response.json({ status: "Ready", result: { sample: `https://bfl.test/${next}` } }) : next();
+    return typeof next === "string" ? Response.json({ status: "Ready", result: { sample: `https://delivery.bfl.ai/${next}` } }) : next();
   });
   const { images } = await makeImages({ family: "flux", route: "maker", prompt: "A blue car at sunset", aspect: "1:1" });
   assert.equal(images[0].data.toString(), "picture");
@@ -55,9 +55,20 @@ test("a busy server while a paid FLUX picture is made or downloaded does not los
 
 test("FLUX's own no ends the picture at once", async (t) => {
   let checks = 0;
-  t.mock.method(globalThis, "fetch", async (url, init) => (init?.method === "POST" ? Response.json({ polling_url: "https://bfl.test/poll" }) : (checks++, Response.json({ status: "Request Moderated" }))));
+  t.mock.method(globalThis, "fetch", async (url, init) => (init?.method === "POST" ? Response.json({ polling_url: "https://api.bfl.ai/poll" }) : (checks++, Response.json({ status: "Request Moderated" }))));
   await assert.rejects(makeImages({ family: "flux", route: "maker", prompt: "A blue car at sunset", aspect: "1:1" }), /FLUX: Request Moderated/);
   assert.equal(checks, 1);
+});
+
+test("FLUX refuses an untrusted polling_url before sending the BFL key", async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    urls.push(url);
+    if (init?.method === "POST") return Response.json({ polling_url: "https://evil.example/steal" });
+    return Response.json({ status: "Ready", result: { sample: "https://evil.example/img.png" } });
+  });
+  await assert.rejects(makeImages({ family: "flux", route: "maker", prompt: "A blue car at sunset", aspect: "1:1" }), /untrusted/i);
+  assert.equal(urls.length, 1, "polling request must not be sent to an untrusted host");
 });
 
 test("pictures a maker's own key cannot take go through OpenRouter, or stop the order before it is paid", async (t) => {

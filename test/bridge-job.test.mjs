@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -73,7 +73,10 @@ before(async () => {
     resolutions: ["480p", "720p"], aspects: ["16:9", "9:16"], durations: [4, 5], frames: [], audio: true, seed: true, skus: { duration_seconds_720p: "0.01" } }] };
   // A fresh model list, so the helper never reads OpenRouter's real lists.
   writeFileSync(join(HOME, "catalog.json"), JSON.stringify({ updated: Date.now(), source: "test", video: [seedance], image: [], speech: [], music: [] }));
-  writeFileSync(join(HOME, "config.json"), JSON.stringify({ openrouterBase: `http://127.0.0.1:${openrouter.address().port}/api/v1` }));
+  writeFileSync(join(HOME, "config.json"), JSON.stringify({
+    openrouterBase: `http://127.0.0.1:${openrouter.address().port}/api/v1`,
+    bflBase: `http://127.0.0.1:${openrouter.address().port}`,
+  }));
   const file = join(HOME, "original.mp4");
   writeFileSync(file, Buffer.alloc(2048));
   writeFileSync(join(HOME, "jobs.json"), JSON.stringify([{ mediaId: "saved", file, status: "uploading", cost: 0.25,
@@ -146,6 +149,25 @@ test("the helper's own API answers programs on this Mac and refuses web pages", 
   assert.equal((await raw("/open", { host: `127.0.0.1:${api}`, origin: "null" }, "{}")).status, 403);
 });
 
+test("startHttp enforces a 1 MB request body limit and enforces 0700 on HOME", async () => {
+  assert.equal(statSync(HOME).mode & 0o777, 0o700, "HOME directory must have 0700 permissions");
+  const over = "a".repeat(1024 * 1024 + 64);
+  const resWithLen = await raw("/open", { host: `127.0.0.1:${api}`, "content-type": "application/json", "content-length": String(Buffer.byteLength(over)) }, over);
+  assert.equal(resWithLen.status, 413, `expected 413 with Content-Length, got ${resWithLen.status}: ${resWithLen.text}`);
+  const resChunked = await new Promise((ok, fail) => {
+    const req = http.request({ host: "127.0.0.1", port: api, path: "/open", method: "POST", headers: { host: `127.0.0.1:${api}`, "transfer-encoding": "chunked" } }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d));
+      res.on("end", () => ok({ status: res.statusCode, text }));
+    });
+    req.on("error", fail);
+    req.write("b".repeat(600 * 1024));
+    req.end("b".repeat(600 * 1024));
+  });
+  assert.equal(resChunked.status, 413, `expected 413 for chunked body, got ${resChunked.status}: ${resChunked.text}`);
+  assert.equal((await fetch(`http://127.0.0.1:${api}/health`)).status, 200);
+});
+
 test("the phone page answers this Mac and the Tailscale phone link, and refuses a renamed web page", async () => {
   // This Mac, and the iPhone through Tailscale serve (it keeps the tailnet name as Host).
   assert.equal((await raw("/api/clips", { host: `127.0.0.1:${phone}` }, "", phone)).status, 200);
@@ -153,6 +175,12 @@ test("the phone page answers this Mac and the Tailscale phone link, and refuses 
   const fromPhone = await raw("/api/make", { host: tailnet, origin: `https://${tailnet}`, "content-type": "application/json" }, "{}", phone);
   assert.equal(fromPhone.status, 200, fromPhone.text); // let in: it is refused only for having no model picked
   assert.match(fromPhone.text, /Pick a video model/);
+  // Tailscale Serve forwarding with a valid ts.net x-forwarded-host still works.
+  const forwardedGood = await raw("/api/make", { host: `127.0.0.1:${phone}`, "x-forwarded-host": tailnet, origin: `https://${tailnet}`, "content-type": "application/json" }, "{}", phone);
+  assert.equal(forwardedGood.status, 200, forwardedGood.text);
+  // A spoofed x-forwarded-host outside PHONE_HOST is refused.
+  const forwardedEvil = await raw("/api/make", { host: `127.0.0.1:${phone}`, "x-forwarded-host": "evil.example", origin: "https://evil.example", "content-type": "application/json" }, "{}", phone);
+  assert.equal(forwardedEvil.status, 403, `a spoofed x-forwarded-host reached /api/make: ${forwardedEvil.text}`);
   // A web page that renamed itself to reach this port sends its own name as Origin and Host.
   const evil = `evil.example:${phone}`;
   const make = await raw("/api/make", { host: evil, origin: `http://${evil}`, "content-type": "application/json" },

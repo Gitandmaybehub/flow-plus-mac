@@ -47,7 +47,7 @@ const openrouter = http.createServer((req, res) => {
   send(404, { error: { message: "not here" } });
 });
 
-let client, transport;
+let client, transport, deadBflPort;
 const json = (res) => JSON.parse(res.content[0].text);
 const job = (id, task) =>
   writeFileSync(join(HOME, "agent-jobs", `${id}.json`), JSON.stringify({ id, kind: "video", model: "seedance_2_5", title: `a ${id} clip`, send_to_flow: false,
@@ -55,8 +55,12 @@ const job = (id, task) =>
 
 before(async () => {
   await new Promise((ok) => openrouter.listen(0, "127.0.0.1", ok));
+  deadBflPort = await freePort();
   mkdirSync(join(HOME, "agent-jobs"), { recursive: true });
-  writeFileSync(join(HOME, "config.json"), JSON.stringify({ openrouterBase: `http://127.0.0.1:${openrouter.address().port}/api/v1` }));
+  writeFileSync(join(HOME, "config.json"), JSON.stringify({
+    openrouterBase: `http://127.0.0.1:${openrouter.address().port}/api/v1`,
+    bflBase: `http://127.0.0.1:${deadBflPort}`,
+  }));
   transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(REPO, "src", "tools.mjs")],
@@ -110,8 +114,44 @@ test("one progress check is one try, and a hanging one ends in time", async () =
   await assert.rejects(pollTask({ provider: "openrouter", id: "hangs" }, 500), /timeout/);
   assert.ok(Date.now() - started < 1500);
   started = Date.now();
-  await assert.rejects(pollTask({ provider: "bfl", id: "x", poll: `http://127.0.0.1:${await freePort()}/x` }), /no connection/);
+  await assert.rejects(pollTask({ provider: "bfl", id: "x", poll: `http://127.0.0.1:${deadBflPort}/x` }), /no connection/);
   assert.ok(Date.now() - started < 1500, `a dead connection took ${Date.now() - started} ms: it was tried more than once`);
+});
+
+test("BFL pollTask rejects polling_url on untrusted hosts without sending the BFL API key", async () => {
+  process.env.FLOWPLUS_HOME = HOME;
+  process.env.FLOWPLUS_BFL_KEY = "bfl-secret-test-key";
+  const { pollTask } = await import("../src/providers.mjs");
+  let trapHits = 0;
+  const trap = http.createServer((_req, res) => {
+    trapHits++;
+    res.writeHead(200).end("{}");
+  });
+  await new Promise((ok) => trap.listen(0, "127.0.0.1", ok));
+  try {
+    const badUrls = [
+      `http://127.0.0.1:${trap.address().port}/steal`,
+      "https://evil.example/poll",
+      "https://evilbfl.ai/poll",
+      "http://api.bfl.ai/poll",
+      ["https://api.bfl.ai", "evil.example/poll"].join("@"),
+    ];
+    for (const poll of badUrls) {
+      await assert.rejects(pollTask({ provider: "bfl", id: "x", poll }), /untrusted/i, `expected ${poll} to be rejected`);
+    }
+    assert.equal(trapHits, 0, "BFL key request must never be sent to an untrusted host");
+  } finally {
+    trap.close();
+  }
+});
+
+test("wait_video rejects path traversal and malformed job_id values", async () => {
+  writeFileSync(join(HOME, "outside-job.json"), JSON.stringify({ id: "outside-job", kind: "video", status: "done", file: "/tmp/nope" }));
+  for (const badId of ["../outside-job", "../../etc/passwd", "nested/id", "", "a".repeat(65), "bad id"]) {
+    const res = await client.callTool({ name: "wait_video", arguments: { job_id: badId, timeout_seconds: 10 } });
+    assert.ok(res.isError, `expected ${JSON.stringify(badId)} to be rejected`);
+    assert.match(res.content[0].text, /Invalid job_id format/);
+  }
 });
 
 test("a wait on a maker that hangs still answers inside the call limit", async () => {

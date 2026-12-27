@@ -10,6 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { findFamily, tierOf, videoPerSecond } from "./catalog.mjs";
@@ -39,6 +40,114 @@ const BASE = {
   minimax: trim(config.minimaxBase ?? "https://api.minimax.io"),
   google: trim(config.googleBase ?? "https://generativelanguage.googleapis.com/v1beta"),
 };
+const CONFIGURED_BASES = [
+  config.openrouterBase,
+  config.byteplusBase,
+  config.alibabaHost,
+  config.xaiBase,
+  config.bflBase,
+  config.openaiBase,
+  config.elevenlabsBase,
+  config.minimaxBase,
+  config.googleBase,
+].filter((v) => typeof v === "string" && v.trim());
+const originOfUrl = (u) => {
+  try {
+    const parsed = new URL(u);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+};
+const CONFIGURED_ORIGINS = new Set(CONFIGURED_BASES.map(originOfUrl).filter(Boolean));
+const BFL_CONFIGURED_ORIGIN = typeof config.bflBase === "string" && config.bflBase.trim() ? originOfUrl(config.bflBase) : null;
+
+function isPrivateIpv4(a, b) {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function parseIpv6Words(addr) {
+  let ip = addr.split("%")[0].toLowerCase();
+  // Convert trailing embedded IPv4 dotted quad if present.
+  if (ip.includes(".")) {
+    const lastColon = ip.lastIndexOf(":");
+    if (lastColon === -1) return null;
+    const v4 = ip.slice(lastColon + 1).split(".").map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    ip = `${ip.slice(0, lastColon)}:${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`;
+  }
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (missing < 0 || (halves.length === 1 && left.length !== 8)) return null;
+  const parts = [...left, ...Array(missing).fill("0"), ...right];
+  if (parts.length !== 8) return null;
+  const words = parts.map((p) => (/^[0-9a-f]{1,4}$/.test(p) ? parseInt(p, 16) : -1));
+  return words.some((w) => w < 0) ? null : words;
+}
+
+function isPrivateOrLocalHost(rawHostname) {
+  const host = String(rawHostname ?? "").replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost")) return true;
+  const family = isIP(host);
+  if (family === 4) {
+    const [a, b] = host.split(".").map(Number);
+    return isPrivateIpv4(a, b);
+  }
+  if (family === 6) {
+    const w = parseIpv6Words(host);
+    if (!w) return true;
+    const allZeroPrefix = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
+    if (allZeroPrefix && w[5] === 0 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true; // :: and ::1
+    if ((w[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+    if ((w[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if (allZeroPrefix && (w[5] === 0xffff || w[5] === 0)) {
+      return isPrivateIpv4(w[6] >> 8, w[6] & 0xff); // IPv4-mapped / IPv4-compatible IPv6
+    }
+  }
+  return false;
+}
+
+export function assertSafeBflPollingUrl(url) {
+  if (typeof url !== "string" || !url) throw new Error("Missing Black Forest Labs polling URL.");
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error("Invalid Black Forest Labs polling URL.");
+  }
+  if (BFL_CONFIGURED_ORIGIN && u.origin === BFL_CONFIGURED_ORIGIN) return u;
+  const host = u.hostname.replace(/\.+$/, "").toLowerCase();
+  if (u.protocol !== "https:" || u.username || u.password || (host !== "bfl.ai" && !host.endsWith(".bfl.ai"))) {
+    throw new Error(`Refused untrusted Black Forest Labs polling URL host: ${u.hostname}`);
+  }
+  return u;
+}
+
+export function assertSafeMediaUrl(url) {
+  if (typeof url !== "string" || !url) throw new Error("Missing media URL.");
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error("Invalid media URL.");
+  }
+  if (DUMMY && (u.protocol === "http:" || u.protocol === "https:")) return u;
+  if (CONFIGURED_ORIGINS.has(u.origin)) return u;
+  if (u.protocol !== "https:") throw new Error(`Refused non-HTTPS media URL (${u.protocol}).`);
+  if (isPrivateOrLocalHost(u.hostname)) throw new Error(`Refused private or local media URL host: ${u.hostname}`);
+  return u;
+}
 const AUTH = {
   bfl: (k) => ({ "x-key": k }),
   elevenlabs: (k) => ({ "xi-api-key": k }),
@@ -336,13 +445,25 @@ async function reach(url, init, timeout, most = 4) {
 }
 
 async function call(url, { method = "GET", provider = "openrouter", key, body, headers = {}, raw = false, timeout = method === "GET" ? 120_000 : ORDER_MS, tries }) {
-  const r = await reach(url, {
+  let target = url;
+  const init = {
     method,
     headers: { ...authFor(provider, key), "Content-Type": "application/json", ...headers },
     body: body ? JSON.stringify(body) : undefined,
-  }, timeout, tries);
+    ...(provider === "bfl" ? { redirect: "manual" } : {}),
+  };
+  let r = await reach(target, init, timeout, tries);
+  if (provider === "bfl") {
+    for (let hops = 0; hops < 5 && [301, 302, 303, 307, 308].includes(r.status) && r.headers.get("location"); hops++) {
+      target = assertSafeBflPollingUrl(new URL(r.headers.get("location"), target).href).href;
+      r = await reach(target, init, timeout, tries);
+    }
+    if ([301, 302, 303, 307, 308].includes(r.status) && r.headers.get("location")) {
+      throw new Error("Refused Black Forest Labs redirect loop.");
+    }
+  }
   const late = (e) => {
-    throw tooLate(e, url, method);
+    throw tooLate(e, target, method);
   };
   if (raw && r.ok) return { data: Buffer.from(await r.arrayBuffer().catch(late)), headers: r.headers };
   const text = await r.text().catch(late);
@@ -358,9 +479,22 @@ async function call(url, { method = "GET", provider = "openrouter", key, body, h
   return json;
 }
 const fetchBytes = async (url, headers = {}) => {
-  const r = await fetch(url, { headers, signal: AbortSignal.timeout(300_000) });
-  if (!r.ok) throw new Error(`Could not download the result (${r.status}).`);
-  return { data: Buffer.from(await r.arrayBuffer()), mime: (r.headers.get("content-type") ?? "").split(";")[0] };
+  let current = assertSafeMediaUrl(url);
+  let currentHeaders = headers;
+  for (let hops = 0; hops < 6; hops++) {
+    const r = await fetch(current.href, { headers: currentHeaders, redirect: "manual", signal: AbortSignal.timeout(300_000) });
+    if ([301, 302, 303, 307, 308].includes(r.status) && r.headers.get("location")) {
+      const next = assertSafeMediaUrl(new URL(r.headers.get("location"), current).href);
+      if (next.origin !== current.origin) {
+        currentHeaders = Object.fromEntries(Object.entries(currentHeaders).filter(([k]) => !/^(authorization|x-key|xi-api-key|x-goog-api-key)$/i.test(k)));
+      }
+      current = next;
+      continue;
+    }
+    if (!r.ok) throw new Error(`Could not download the result (${r.status}).`);
+    return { data: Buffer.from(await r.arrayBuffer()), mime: (r.headers.get("content-type") ?? "").split(";")[0] };
+  }
+  throw new Error("Could not download the result (too many redirects).");
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A short internet drop or a busy maker server, not a real "no" (call() errors start "503: ...", fetchBytes errors end
@@ -546,6 +680,7 @@ const NATIVE_VIDEO = {
     };
     const r = await call(`${BASE.bfl}/v1/${model}`, { method: "POST", provider: "bfl", key: getKey("bfl"), body });
     if (!r?.polling_url) throw new Error(`Black Forest Labs did not return a job: ${JSON.stringify(r).slice(0, 200)}`);
+    assertSafeBflPollingUrl(r.polling_url);
     return { provider: "bfl", id: r.id, poll: r.polling_url };
   },
 
@@ -593,6 +728,7 @@ export async function pollTask(task, timeout = 120_000) {
   }
 
   if (task.provider === "bfl") {
+    assertSafeBflPollingUrl(task.poll);
     const r = await ask(task.poll, { provider: "bfl", key: getKey("bfl") });
     if (r.status === "Ready") return { status: "done", videoUrl: r.result?.sample, cost: est };
     if (["Pending", "Reasoning", "Generating"].includes(r.status)) return { status: "running" };
@@ -616,8 +752,13 @@ export async function pollTask(task, timeout = 120_000) {
   throw new Error(`Unknown provider ${task.provider}`);
 }
 
-export async function downloadVideo(url, file) {
-  if (url.startsWith("file://")) return copyFileSync(url.slice(7), file);
+export async function downloadVideo(url, file, opts = {}) {
+  if (typeof url !== "string" || !url) throw new Error("Missing video URL.");
+  if (url.startsWith("file://")) {
+    if (opts?.allowLocalFile === true || DUMMY) return copyFileSync(url.slice(7), file);
+    throw new Error("Refused to copy a local file:// URL from a remote provider.");
+  }
+  assertSafeMediaUrl(url);
   // OpenRouter's download link needs the key; the makers' links are signed and need nothing.
   const auth = url.startsWith(`${OPENROUTER}/`) ? { Authorization: `Bearer ${getKey("openrouter")}` } : {};
   writeFileSync(file, (await fetchBytes(url, auth)).data);
@@ -758,13 +899,14 @@ const NATIVE_IMAGE = {
       ...(klein && Number.isInteger(spec.seed) ? { seed: spec.seed } : {}),
     };
     const job = await call(`${BASE.bfl}/v1/${model}`, { method: "POST", provider: "bfl", key, body });
+    assertSafeBflPollingUrl(job?.polling_url);
     let last; // what went wrong in the newest check
     for (let i = 0; i < 120; i++) {
       await sleep(1500);
       let r;
       try {
         r = await call(job.polling_url, { provider: "bfl", key, tries: 1, timeout: 20_000 });
-        if (r.status === "Ready") return [await fetchBytes(r.result.sample)]; // a signed link: no key
+        if (r.status === "Ready") return [await fetchBytes(r.result?.sample)]; // a signed link: no key
         last = null;
       } catch (e) {
         // The picture is paid: a busy server or a link that ran out is asked again, which gives a fresh link.

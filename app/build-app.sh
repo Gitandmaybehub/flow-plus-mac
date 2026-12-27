@@ -36,7 +36,8 @@ cat > "$C/MacOS/Flow Plus" <<SH
 # Flow Plus launcher: starts the local helper if needed, then opens Google Flow in this app's window.
 HERE="\$(cd "\$(dirname "\$0")" && pwd)"
 DATA="\${FLOWPLUS_HOME:-\$HOME/.flow-plus}"
-mkdir -p "\$DATA"
+mkdir -p "\$DATA" "\$DATA/chrome-profile"
+chmod 700 "\$DATA" "\$DATA/chrome-profile"
 
 NODE_BIN="$NODE"
 if [[ ! -x "\$NODE_BIN" ]]; then

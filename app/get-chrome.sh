@@ -32,6 +32,11 @@ if (!hit?.url) {
 process.stdout.write(hit.url);
 ' "$PLATFORM")"
 
+if [[ "$URL" != https://storage.googleapis.com/* ]]; then
+  echo "Refused unexpected Chrome for Testing download URL: $URL" >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

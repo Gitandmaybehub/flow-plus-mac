@@ -56,12 +56,17 @@ const modelList = (kind) =>
     .map((f) => `${f.id} (${f.name}${f.tiers.length > 1 ? `; versions: ${f.tiers.map((t) => t.tier || "standard").join(", ")}` : ""})`)
     .join(", ");
 const startsOnPicture = () => (catalog().video ?? []).filter((f) => f.tiers.some((t) => t.frames?.includes("first_frame"))).map((f) => f.id).join(", ");
-const jobFile = (id) => join(JOBS, `${id}.json`);
+const JOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const jobFile = (id) => {
+  if (typeof id !== "string" || !JOB_ID_RE.test(id)) throw new Error(`Invalid job id: ${String(id)}`);
+  return join(JOBS, `${id}.json`);
+};
 const load = (id) => JSON.parse(readFileSync(jobFile(id), "utf8"));
 const save = (job) => {
+  const dest = jobFile(job.id);
   const part = join(JOBS, `.${job.id}.${process.pid}.part`); // whole file, then swapped in: a reader never sees half of one
   writeFileSync(part, JSON.stringify(job, null, 1));
-  renameSync(part, jobFile(job.id));
+  renameSync(part, dest);
 };
 const text = (obj) => ({ content: [{ type: "text", text: typeof obj === "string" ? obj : JSON.stringify(obj, null, 1) }] });
 const fail = (msg) => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -317,7 +322,7 @@ const tools = [
     name: "wait_video",
     title: "Wait for a Flow Plus job and save it",
     description: "Waits for a generate_video, generate_image, generate_sound or upscale_video job and returns the saved file. Videos also go into the open Flow project when asked. Returns early with status running when the timeout passes; just call again. (flow_* jobs use flow_wait.)",
-    shape: { job_id: z.string(), timeout_seconds: z.number().int().min(10).max(1800).default(100) },
+    shape: { job_id: z.string().regex(JOB_ID_RE, "Invalid job_id format"), timeout_seconds: z.number().int().min(10).max(1800).default(100) },
     async run({ job_id, timeout_seconds }) {
       let job;
       try {
@@ -325,7 +330,7 @@ const tools = [
       } catch {
         return fail(`No job ${job_id}.`);
       }
-      const end = Date.now() + Math.min(timeout_seconds, 100) * 1000; // stay inside the hub's two-minute call limit
+      const end = Date.now() + Math.min(timeout_seconds, 100) * 1000; // stay inside an MCP client's two-minute call limit
       if ((job.kind ?? "video") !== "video") {
         // pictures, sounds and upscales run inside this process
         const work = running.get(job.id);

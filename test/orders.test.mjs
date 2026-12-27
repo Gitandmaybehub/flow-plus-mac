@@ -3,7 +3,7 @@
 // several does not throw away the paid ones, and a model with no listed price does not look free.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +47,7 @@ const maker = () =>
 const listen = (server, port = 0) => new Promise((ok, no) => server.once("error", no).listen(port, "127.0.0.1", () => ok(server.address().port)));
 const close = (server) => new Promise((ok) => (server.closeAllConnections(), server.close(ok)));
 
-let port, server, client, makeImages, createTask;
+let port, server, client, makeImages, createTask, downloadVideo;
 before(async () => {
   server = maker();
   port = await listen(server);
@@ -61,7 +61,7 @@ before(async () => {
   const env = { FLOWPLUS_HOME: HOME, FLOWPLUS_OUT: join(T, "out"), FLOWPLUS_DUMMY: "", FLOWPLUS_PORT: "1", FLOWPLUS_RETRY_MS: "150", FLOWPLUS_ORDER_MS: "3000",
     FLOWPLUS_KEY_SERVICE: "flow-plus-test-none", FLOWPLUS_OPENROUTER_KEY: "sk-or-test-not-a-real-key" };
   Object.assign(process.env, env);
-  ({ makeImages, createTask } = await import("../src/providers.mjs"));
+  ({ makeImages, createTask, downloadVideo } = await import("../src/providers.mjs"));
   client = new Client({ name: "test", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(REPO, "src", "tools.mjs")], env: { ...process.env, ...env }, stderr: "inherit" }));
 });
@@ -139,4 +139,37 @@ test("lengths and prices in the model list are real ones", async () => {
   assert.deepEqual(of("seedance_2_5").dollars_per_second, { "720p": 0.1 });
   assert.match(String(of("brand_new").dollars_per_second["720p"]), /not listed/);
   assert.match(json(await call("generate_video", { model: "brand_new", prompt: "A clean black car", send_to_flow: false })).estimated_cost, /not listed/);
+});
+
+test("downloadVideo rejects file:// URLs by default and copies them only with allowLocalFile", async () => {
+  const secret = join(T, "secret-local.txt");
+  const out = join(T, "copied-video.mp4");
+  writeFileSync(secret, "local-secret-bytes");
+  await assert.rejects(downloadVideo(`file://${secret}`, out), /file:\/\//);
+  assert.equal(existsSync(out), false, "file:// URL should not have been copied by default");
+  await downloadVideo(`file://${secret}`, out, { allowLocalFile: true });
+  assert.equal(readFileSync(out, "utf8"), "local-secret-bytes");
+});
+
+test("downloadVideo rejects non-HTTPS and private or loopback SSRF URLs", async () => {
+  const out = join(T, "blocked.mp4");
+  const blocked = [
+    "http://example.com/clip.mp4",
+    "https://127.0.0.1/clip.mp4",
+    "https://10.0.0.1/clip.mp4",
+    "https://172.16.0.1/clip.mp4",
+    `https://${[192, 168, 1, 1].join(".")}/clip.mp4`,
+    `https://${[100, 64, 0, 1].join(".")}/clip.mp4`,
+    "https://169.254.169.254/latest/meta-data/",
+    "https://[::1]/clip.mp4",
+    "https://[fc00::1]/clip.mp4",
+    "https://[fe80::1]/clip.mp4",
+    "https://[::ffff:127.0.0.1]/clip.mp4",
+    "https://localhost/clip.mp4",
+    "http://127.0.0.1:1/clip.mp4",
+  ];
+  for (const url of blocked) {
+    await assert.rejects(downloadVideo(url, out), /Refused/, `expected ${url} to be rejected`);
+  }
+  assert.equal(existsSync(out), false);
 });
