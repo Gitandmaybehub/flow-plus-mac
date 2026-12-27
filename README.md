@@ -102,6 +102,8 @@ tailscale serve --bg --https=8465 http://127.0.0.1:8913
 
 Open the printed `https://<your-mac-tailscale-hostname>:8465` link on your phone and use **Share > Add to Home Screen**. The phone server only accepts requests from `localhost` or a Tailscale Serve hostname, and refuses cross-origin web pages.
 
+**Security note:** Keep Tailscale private to your own devices. Never expose port `8913` or `8465` to the public internet (for example, never use `tailscale funnel` or router port forwarding), because anyone who can reach the phone page can spend your saved API credits and access your Flow session.
+
 ### 4. AI agents via MCP (optional)
 
 Print ready-to-paste MCP server settings for Claude Desktop, Claude Code, Codex, and Cursor:

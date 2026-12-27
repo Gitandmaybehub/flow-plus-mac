@@ -38,7 +38,7 @@ const SETTLE_MS = Number(process.env.FLOWPLUS_SETTLE_MS ?? 4000); // a save or a
 const RETRY_MS = Number(process.env.FLOWPLUS_RETRY_MS ?? 30_000); // a helper that is down is started again this often
 const LEAVE_CHECK_MS = 10_000; // after the MCP client hangs up: how often "is everything done?" is asked
 const LEAVE_MAX_MS = 2 * 60 * 60_000; // ...and when to stop anyway (a paused Flow job line never finishes)
-const CALL_MS = 115_000; // stay inside the hub's two-minute call limit
+const CALL_MS = 115_000; // stay inside an MCP client's two-minute call limit
 const ROUTE_MS = Number(process.env.FLOWPLUS_ROUTE_MS ?? 5 * 60_000); // how often "is the Flow robot signed in?" is asked
 const ROBOT_REST_MS = Number(process.env.FLOWPLUS_ROBOT_REST_MS ?? 6 * 60 * 60_000); // how long a robot on another Google account is left asleep
 const PICK_MS = 40_000; // the most that question may hold a call up
@@ -142,8 +142,7 @@ const flow = {
   client: null, tools: [], stamp: "", changedAt: 0, triedAt: 0, busy: 0, gate: null, starting: null,
 };
 // The same Google Flow tools inside the Flow Plus Mac app: its own Google sign-in, a background window of its own (never
-// his Flow window), its own job line. Only started when the robot cannot be used. Same settings as the google-flow
-// skill's flow-app.mjs.
+// your Flow window), its own job line. Only started when the robot cannot be used.
 // It also gets a home folder of its own. flow-mcp keeps one job line pass (token) per home folder, so two lines sharing
 // a home lock each other's callers out with "Missing or wrong token" (seen live 2026-11-27). The cast of characters
 // and the voice key stay shared with the robot's home through links.
@@ -155,7 +154,7 @@ const app = {
   env: {
     FLOW_MCP_HOME: APP_HOME,
     FLOW_MCP_SHARED_APP: "Flow Plus",
-    FLOW_MCP_SHARED_OPEN: `http://127.0.0.1:${process.env.FLOWPLUS_PORT ?? 8905}/open-for-agents`, // starts it with no window on his screen
+    FLOW_MCP_SHARED_OPEN: `http://127.0.0.1:${process.env.FLOWPLUS_PORT ?? 8905}/open-for-agents`, // starts it with no window on your screen
     FLOW_MCP_CDP_PORT: process.env.FLOWPLUS_APP_CDP_PORT ?? "9346",
     FLOW_MCP_PORT: process.env.FLOWPLUS_APP_PANEL_PORT ?? "18788",
     FLOW_MCP_OUTPUT: FLOW_OUT,
@@ -386,8 +385,8 @@ async function stop() {
 const server = new Server({ name: "flow-plus", version: "0.3.0" }, { capabilities: { tools: { listChanged: true } } });
 const announce = () => server.sendToolListChanged().catch(() => {}); // MCP client reads the list again
 
-// until: when the answer has to be back, so a call that waited on something first still ends inside the hub's limit
-// (a call the hub gave up on gets sent again, and a paid scene must never be queued twice).
+// until: when the answer has to be back, so a call that waited on something first still ends inside the MCP client's limit
+// (a call the client gave up on gets sent again, and a paid scene must never be queued twice).
 async function call(helper, name, args, extra, until = Date.now() + CALL_MS) {
   const run = helper.client;
   if (!run) throw new Error(`${helper.label} stopped. Call again.`);
@@ -563,7 +562,7 @@ const flowStatus = (res, inApp) => {
 // The app's window can fall out of its Flow project (Flow's "project not found" page after a short internet drop) or
 // sit in Flow's phone layout with a menu stuck open, and flow-mcp does not put either right by itself. Before a call
 // that works in the page, the window is made ready (flowapp.mjs). A call that would then still run outside the agents'
-// project is not sent (2026-12-22: on a busy Mac the window was left in his newest project).
+// project is not sent (2026-12-22: on a busy Mac the window was left in your newest project).
 const NO_PAGE = new Set(["flow_cancel", "flow_techniques", "flow_voices", "flow_narrate", "flow_assemble"]);
 // True when nothing is working in the app's window: no call being answered, no job queued or running, and no slow
 // call (a character edit, an upscaled download) still going after it handed back a task id.
@@ -593,7 +592,7 @@ async function makeReady(name, until) {
   // flow_wait is asked over and over while a batch runs: it only brings the window back into a project, so the jobs
   // still in line do not all fail, and it never opens the app.
   const waiting = name === "flow_wait";
-  // The call itself keeps the last 50 seconds (flow-mcp answers inside 45), so getting ready can never make the hub
+  // The call itself keeps the last 50 seconds (flow-mcp answers inside 45), so getting ready can never make the MCP client
   // give up on a call and send it again.
   const last = until - 50_000;
   const ready = () => {
@@ -612,7 +611,7 @@ async function makeReady(name, until) {
 }
 
 // The agents' window in the app closes when nobody has used it for a while. Without this file's own helper on that job
-// line, another tool may be the one using the window (the google-flow skill's script runs the same line).
+// line, another tool may be the one using the window (for example, a separate script using the bundled skill on the same line).
 const appLineClosed = () => fetch(`http://127.0.0.1:${app.env.FLOW_MCP_PORT}/health`, { signal: AbortSignal.timeout(1500) }).then(() => false, () => true);
 async function closeApp() {
   let done = "busy";
