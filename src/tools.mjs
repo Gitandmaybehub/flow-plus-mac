@@ -65,8 +65,12 @@ const load = (id) => JSON.parse(readFileSync(jobFile(id), "utf8"));
 const save = (job) => {
   const dest = jobFile(job.id);
   const part = join(JOBS, `.${job.id}.${process.pid}.part`); // whole file, then swapped in: a reader never sees half of one
-  writeFileSync(part, JSON.stringify(job, null, 1));
-  renameSync(part, dest);
+  try {
+    writeFileSync(part, JSON.stringify(job, null, 1));
+    renameSync(part, dest);
+  } finally {
+    rmSync(part, { force: true });
+  }
 };
 const text = (obj) => ({ content: [{ type: "text", text: typeof obj === "string" ? obj : JSON.stringify(obj, null, 1) }] });
 const fail = (msg) => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -367,7 +371,7 @@ const tools = [
           Object.assign(job, { status: "done", file, cost: r.cost ?? job.estimate });
           if (job.send_to_flow && (await bridgeUp())) {
             try {
-              const res = await fetch(`${BRIDGE}/upload`, { method: "POST", body: JSON.stringify({ file, title: job.title }) });
+              const res = await fetch(`${BRIDGE}/upload`, { method: "POST", body: JSON.stringify({ file, title: job.title }), signal: AbortSignal.timeout(180_000) });
               const up = await res.json();
               job.flow = res.ok ? { project: up.projectId, media: up.mediaId } : { error: up.error };
             } catch (e) {

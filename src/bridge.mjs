@@ -162,13 +162,20 @@ const loadJobs = () => {
     log("jobs.json could not be read, it is kept as", basename(kept), String(e?.message ?? e).slice(0, 200));
   }
 };
+const atomicWrite = (file, content) => {
+  const part = `${file}.${process.pid}.part`;
+  try {
+    writeFileSync(part, content);
+    renameSync(part, file);
+  } finally {
+    rmSync(part, { force: true });
+  }
+};
 const saveJobs = () => {
   // Finished clips stay listed for good: Flow's Download sizes and Reuse prompt need to know them (flowPlusClips below).
   // So do the clips and pictures of a Flow Agent chat, failed ones too: the chat shows them again after a reload.
   const keep = [...jobs.values()].filter((j) => j.realMediaId || j.file || j.chatId || Date.now() - j.createdAt < 3 * 86400_000);
-  const part = `${JOBS_FILE}.part`; // a full disk or a stop halfway leaves the old list whole
-  writeFileSync(part, JSON.stringify(keep.map(({ page, ...j }) => j), null, 1));
-  renameSync(part, JOBS_FILE);
+  atomicWrite(JOBS_FILE, JSON.stringify(keep.map(({ page, ...j }) => j), null, 1));
 };
 // Every Flow Plus picture put into Flow and how it was asked for, kept for good: Flow shows Reuse prompt on a picture
 // only when it is told the prompt (P.fixPictures), and ui.js picks the picture's own model again (uiApi "picture").
@@ -179,9 +186,7 @@ const loadPictures = () => {
   } catch {}
 };
 const savePictures = () => {
-  const part = `${PICS_FILE}.part`;
-  writeFileSync(part, JSON.stringify([...pictures.values()], null, 1));
-  renameSync(part, PICS_FILE);
+  atomicWrite(PICS_FILE, JSON.stringify([...pictures.values()], null, 1));
 };
 
 // Width and height of an mp4's picture, read from its track headers (the moov box), so no ffprobe is needed.
@@ -299,7 +304,7 @@ let uiOptions = {};
 try {
   uiOptions = JSON.parse(readFileSync(OPTIONS_FILE, "utf8"));
 } catch {}
-const saveOptions = () => writeFileSync(OPTIONS_FILE, JSON.stringify(uiOptions, null, 1));
+const saveOptions = () => atomicWrite(OPTIONS_FILE, JSON.stringify(uiOptions, null, 1));
 // tier = the model's version ("Prime (faster)", "Lite", "Pro"...), route = "auto" (maker's key first) | "maker" |
 // "openrouter", voice = the voice for voice models. "prime" is the old Wan switch, read as tier "prime".
 const OPTION_NAMES = new Set(["aspect", "resolution", "audio", "seed", "prime", "promptExtend", "tier", "route", "voice"]);
@@ -560,6 +565,7 @@ async function pageRpc(page, rpc, inner) {
         credentials: "include",
         headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8", "x-same-domain": "1" },
         body: form.toString(),
+        signal: AbortSignal.timeout(60_000),
       });
       return r.text();
     },
@@ -623,7 +629,7 @@ async function uploadToFlow(page, projectId, file, title) {
         // The page reads the file in parts (see PART above).
         const chunks = [];
         for (let i = 0, parts = 1; i < parts; i++) {
-          const r = await fetch(`${src}?part=${i}`, { cache: "no-store" });
+          const r = await fetch(`${src}?part=${i}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
           if (!r.ok) throw new Error(`Flow Plus could not read its own file (${r.status}).`);
           parts = Number(r.headers.get("x-parts") || 1);
           chunks.push(await r.blob());
@@ -639,6 +645,7 @@ async function uploadToFlow(page, projectId, file, title) {
             slug: name,
             "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
           },
+          signal: AbortSignal.timeout(60_000),
         });
         const url = start.headers.get("x-goog-upload-url");
         if (!url) throw new Error(`Flow refused the upload (${start.status}).`);
@@ -647,6 +654,7 @@ async function uploadToFlow(page, projectId, file, title) {
           credentials: "include",
           headers: { "x-goog-upload-command": "upload, finalize", "x-goog-upload-offset": "0", "content-type": "application/x-www-form-urlencoded;charset=utf-8" },
           body: blob,
+          signal: AbortSignal.timeout(180_000),
         });
         if (!fin.ok) throw new Error(`Flow upload failed (${fin.status}).`);
         return fin.json();
@@ -940,7 +948,14 @@ function upscaleFile(link, upId, short, madeAt, opts = {}) {
   if (!upscales.has(upId)) {
     upscales.set(upId, (async () => {
       mkdirSync(UPSCALED, { recursive: true });
-      for (const f of readdirSync(UPSCALED)) if (Date.now() - statSync(join(UPSCALED, f)).mtimeMs > 3 * 86400_000) rmSync(join(UPSCALED, f), { force: true });
+      for (const f of readdirSync(UPSCALED)) {
+        try {
+          const p = join(UPSCALED, f);
+          if (Date.now() - statSync(p).mtimeMs > 3 * 86400_000) rmSync(p, { force: true });
+        } catch (e) {
+          if (e?.code !== "ENOENT") throw e;
+        }
+      }
       const src = join(UPSCALED, `${upId}.source.mp4`);
       const part = join(UPSCALED, `${upId}.part.mp4`);
       try {
@@ -1519,7 +1534,7 @@ async function uploadPicture(page, projectId, img, name, workflowId, clientId) {
         const t0 = performance.now();
         const chunks = [];
         for (let i = 0, parts = 1; i < parts; i++) {
-          const r = await fetch(`${src}?part=${i}`, { cache: "no-store" });
+          const r = await fetch(`${src}?part=${i}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) });
           if (!r.ok) throw new Error(`Flow Plus could not read its own file (${r.status}).`);
           parts = Number(r.headers.get("x-parts") || 1);
           chunks.push(await r.blob());
@@ -1545,6 +1560,7 @@ async function uploadPicture(page, projectId, img, name, workflowId, clientId) {
         credentials: "include",
         headers: { "content-type": "application/x-www-form-urlencoded;charset=UTF-8", "x-same-domain": "1" },
         body: form.toString(),
+        signal: AbortSignal.timeout(60_000),
       });
       const text = await r.text();
       return { text, ms: { read: Math.round(t1 - t0), captcha: Math.round(t2 - t1), send: Math.round(performance.now() - t2), status: r.status } };
@@ -1975,7 +1991,7 @@ async function refreshProjects() {
     const got = list.map((p) => ({ id: p?.[0], name: String(p?.[1]?.[0] || "Untitled") })).filter((p) => /^[0-9a-f-]{36}$/.test(p.id ?? ""));
     if (got.length) {
       projects = got;
-      writeFileSync(PROJECTS_FILE, JSON.stringify(projects, null, 1));
+      atomicWrite(PROJECTS_FILE, JSON.stringify(projects, null, 1));
     }
   } catch (e) {
     log("project list failed", String(e?.message ?? e));
@@ -2244,7 +2260,14 @@ function startHttp() {
         chunks.push(c);
       }
       const body = Buffer.concat(chunks).toString("utf8");
-      const data = body ? JSON.parse(body) : {};
+      let data = {};
+      if (body) {
+        try {
+          data = JSON.parse(body);
+        } catch {
+          return send(400, { error: "Invalid JSON." });
+        }
+      }
       if (req.method === "GET" && req.url === "/health")
         return send(200, { ok: true, windows: flowPages().filter((p) => !live.isPhonePage(p)).length, jobs: jobs.size, service: SERVICE, phone: live.connected() });
       if (req.method === "GET" && req.url === "/jobs")
@@ -2413,7 +2436,7 @@ async function main() {
         if (!(await portFree())) return log(`port ${HTTP_PORT} is served by the background helper, this second one stops`);
     if (await bridgeRunning()) {
       // Already running: just open a window.
-      await fetch(`http://127.0.0.1:${HTTP_PORT}/open`, { method: "POST" });
+      await fetch(`http://127.0.0.1:${HTTP_PORT}/open`, { method: "POST", signal: AbortSignal.timeout(10_000) });
       return;
     }
     await startHttp();

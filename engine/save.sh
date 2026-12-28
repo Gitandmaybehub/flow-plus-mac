@@ -4,8 +4,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 default_dir="$here/flow-mcp"
 [[ ! -d "$default_dir/.git" && -d "$HOME/flow-mcp/.git" ]] && default_dir="$HOME/flow-mcp"
+TMP_INDEX_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_INDEX_DIR"' EXIT
+export GIT_INDEX_FILE="$TMP_INDEX_DIR/index"
 cd "${1:-$default_dir}"
-trap 'git reset -q' EXIT
-git add -A
+git read-tree HEAD
+git add -A .
 git diff --cached --binary HEAD > "$here/flow-mcp.patch"
-echo "saved $(grep -c '^diff' "$here/flow-mcp.patch") changed files, on top of $(git rev-parse --short HEAD)"
+COUNT="$(grep -c '^diff' "$here/flow-mcp.patch" || true)"
+echo "saved ${COUNT} changed files, on top of $(git rev-parse --short HEAD)"

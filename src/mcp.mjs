@@ -13,7 +13,7 @@
 // (catalog.json) is announced the same way. When this file itself changes, it stops once nothing is running so the MCP
 // client starts the new one on the next call. What happened and when: ~/.flow-plus/mcp.log.
 
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -519,7 +519,14 @@ async function decide() {
   viaUntil = Date.now() + (via === app ? 6 : 1) * ROUTE_MS; // the robot's account only changes when someone signs it in
   looked = true;
   try {
-    writeFileSync(ROUTE_FILE, JSON.stringify({ via: via === app ? "app" : "robot", account: googleAccount(HOME), at: new Date().toISOString() }));
+    mkdirSync(HOME, { recursive: true });
+    const part = `${ROUTE_FILE}.${process.pid}.part`;
+    try {
+      writeFileSync(part, JSON.stringify({ via: via === app ? "app" : "robot", account: googleAccount(HOME), at: new Date().toISOString() }));
+      renameSync(part, ROUTE_FILE);
+    } finally {
+      rmSync(part, { force: true });
+    }
   } catch {}
   if (via === flow && app.client)
     whileQuiet([app], async () => {
