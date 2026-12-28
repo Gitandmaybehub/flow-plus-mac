@@ -355,7 +355,7 @@ async function asDataUrl(url, maxMP) {
     if (!existsSync(file)) throw new Error(`No such picture: ${url}`);
     pic = { type: MIME[extname(file).toLowerCase()] ?? "image/jpeg", data: readFileSync(file) };
   } else {
-    const r = await fetch(url);
+    const r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
     if (!r.ok) throw new Error(`Could not read an input picture (${r.status}).`);
     pic = { type: (r.headers.get("content-type") ?? "image/jpeg").split(";")[0].toLowerCase(), data: Buffer.from(await r.arrayBuffer()) };
   }

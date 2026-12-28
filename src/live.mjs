@@ -17,7 +17,7 @@
 // Chrome's live pictures are only as sharp as the Mac's own screen (1x), which looks soft on an iPhone. So when the page
 // stops changing, one picture at the page's real sharpness (2x, Page.captureScreenshot) replaces the last live one.
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { WebSocketServer } from "ws";
@@ -252,9 +252,14 @@ export function startLive({ log, context, browser, ready, openApp, test, flowUrl
     if (Date.now() - savedAt < 2000) return;
     savedAt = Date.now();
     setTimeout(() => {
+      const part = `${STATE}.${process.pid}.part`;
       try {
-        writeFileSync(STATE, JSON.stringify(state));
-      } catch {}
+        mkdirSync(home, { recursive: true });
+        writeFileSync(part, JSON.stringify(state));
+        renameSync(part, STATE);
+      } catch {} finally {
+        rmSync(part, { force: true });
+      }
     }, 2000);
   };
 

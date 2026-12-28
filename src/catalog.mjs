@@ -15,7 +15,7 @@
 // choice in the Flow Plus panel instead of separate models. That holds for a release with no version number too
 // (HappyWan and HappyWan Prime).
 
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -391,7 +391,14 @@ export async function refreshCatalog() {
       t.costs = had.get(t.or) ?? null;
     }
   })));
-  writeFileSync(CACHE, JSON.stringify(next, null, 1));
+  mkdirSync(HOME, { recursive: true });
+  const part = `${CACHE}.${process.pid}.part`;
+  try {
+    writeFileSync(part, JSON.stringify(next, null, 1));
+    renameSync(part, CACHE);
+  } finally {
+    rmSync(part, { force: true });
+  }
   current = next;
   seenAt = statSync(CACHE).mtimeMs;
   const ids = (c) => new Set(["video", "image", "speech", "music"].flatMap((t) => (c[t] ?? []).map((f) => f.id)));

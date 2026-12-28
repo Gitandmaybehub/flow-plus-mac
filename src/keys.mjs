@@ -34,7 +34,7 @@ export function getKey(provider) {
   if (hit && Date.now() - hit.at < 30_000) return hit.value;
   let value = "";
   try {
-    value = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", provider, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    value = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", provider, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
   } catch (e) {
     // 44 means no key is saved. Anything else is a read that went wrong: not remembered, so the next one can work.
     if (e.status !== 44) return "";
@@ -47,13 +47,13 @@ export function setKey(provider, value) {
   // The key goes to `security -i` on stdin (hex, so no quoting), never on the command line where other processes can read it.
   if (!/^[\w.-]+$/.test(SERVICE) || !/^[\w.-]+$/.test(provider)) throw new Error("Bad key slot.");
   const hex = Buffer.from(String(value), "utf8").toString("hex");
-  execFileSync("security", ["-i"], { input: `add-generic-password -U -s "${SERVICE}" -a "${provider}" -X ${hex}\n`, stdio: ["pipe", "ignore", "ignore"] });
+  execFileSync("security", ["-i"], { input: `add-generic-password -U -s "${SERVICE}" -a "${provider}" -X ${hex}\n`, stdio: ["pipe", "ignore", "ignore"], timeout: 10_000 });
   seen.delete(provider);
 }
 
 export function deleteKey(provider) {
   try {
-    execFileSync("security", ["delete-generic-password", "-s", SERVICE, "-a", provider], { stdio: "ignore" });
+    execFileSync("security", ["delete-generic-password", "-s", SERVICE, "-a", provider], { stdio: "ignore", timeout: 10_000 });
   } catch {}
   seen.delete(provider);
 }
